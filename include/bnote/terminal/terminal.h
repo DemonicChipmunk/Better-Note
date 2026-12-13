@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -34,6 +35,11 @@ public:
 
     // Puts UTF-8 text on the system clipboard. Returns false if that failed.
     bool copyToClipboard(const std::string& text);
+
+    // Runs `onClose` when the console window is closed, the user logs off or shuts
+    // down, or Ctrl+Break is pressed. It runs on another thread, and the process ends
+    // shortly after it returns, so it cannot wait for the user. Pass nullptr to remove it.
+    void setCloseHandler(std::function<void()> onClose);
 
     // Size of the visible window, in character cells.
     ScreenSize size() const;

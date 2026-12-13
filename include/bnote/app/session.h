@@ -59,6 +59,10 @@ public:
     // Index into history() (oldest = 0) of the selected version.
     std::size_t historySelection() const { return selection_; }
 
+    // Called when the console is closing: writes unsaved changes to a named document.
+    // Unnamed documents are left alone (they have no file to write to yet).
+    void saveOnClose();
+
     // The keys that work right now, in the order they should be shown.
     std::vector<Shortcut> shortcuts() const;
     // The file name the document is saved to, or "Untitled" before its first save.

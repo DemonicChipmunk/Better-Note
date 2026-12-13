@@ -684,3 +684,25 @@ TEST_F(SessionTest, ExitPromptShowsItsKeysInTheShortcutList) {
     EXPECT_EQ(session.shortcuts().size(), 3u);
     EXPECT_EQ(session.shortcuts()[0].keys, "S");
 }
+
+TEST_F(SessionTest, CloseSavesNamedDocumentWithUnsavedChanges) {
+    saveAs("notes");
+    type("more");
+    session.saveOnClose();
+    EXPECT_EQ(bnote::parseDocument(store.files[pathFor("notes")])->current, "more");
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionTest, CloseWithoutChangesWritesNothing) {
+    saveAs("notes");
+    const int writes = store.writes;
+    session.saveOnClose();
+    EXPECT_EQ(store.writes, writes);
+}
+
+TEST_F(SessionTest, CloseLeavesUnnamedDocumentAlone) {
+    type("draft");
+    session.saveOnClose();
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_TRUE(session.hasUnsavedChanges());
+}

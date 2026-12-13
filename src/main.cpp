@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <ctime>
 #include <iostream>
+#include <mutex>
 #include <thread>
 #include <string>
 #include <vector>
@@ -39,6 +40,12 @@ int runEditor() {
     session.setClipboardWriter(
         [&terminal](const std::string& text) { return terminal.copyToClipboard(text); });
     bnote::KeyDecoder decoder;
+    // The main loop and the console close handler (another thread) both use the session.
+    std::mutex sessionMutex;
+    terminal.setCloseHandler([&] {
+        std::lock_guard<std::mutex> lock(sessionMutex);
+        session.saveOnClose();
+    });
 
     bnote::ScreenSize screen = terminal.size();
     auto redraw = [&] {
@@ -48,6 +55,7 @@ int runEditor() {
     redraw();
 
     while (!session.quitRequested()) {
+        std::lock_guard<std::mutex> lock(sessionMutex);
         // The editor's view follows the console size, so wrapping and scrolling
         // match what is on screen.
         const bnote::ScreenSize current = terminal.size();
@@ -82,6 +90,7 @@ int runEditor() {
             redraw();
         }
     }
+    terminal.setCloseHandler(nullptr);
     return 0;
 }
 

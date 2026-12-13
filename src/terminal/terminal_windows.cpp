@@ -33,6 +33,23 @@ bool shiftHeld() {
     return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 }
 
+// The close handler set through Terminal::setCloseHandler. Windows calls the console
+// control handler on its own thread, so this is set before the handler is registered.
+std::function<void()> gCloseHandler;
+
+BOOL WINAPI consoleControl(DWORD type) {
+    switch (type) {
+    case CTRL_CLOSE_EVENT:
+    case CTRL_LOGOFF_EVENT:
+    case CTRL_SHUTDOWN_EVENT:
+    case CTRL_BREAK_EVENT:
+        if (gCloseHandler) gCloseHandler();
+        return TRUE;  // handled here; Windows still ends the process after close/logoff/shutdown
+    default:
+        return FALSE;
+    }
+}
+
 bool isHighSurrogate(wint_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; }
 bool isLowSurrogate(wint_t unit) { return unit >= 0xDC00 && unit <= 0xDFFF; }
 
@@ -77,6 +94,7 @@ Terminal::Terminal() : impl_(std::make_unique<Impl>()) {
 }
 
 Terminal::~Terminal() {
+    setCloseHandler(nullptr);
     write(kLeaveAlternateScreen);
     SetConsoleOutputCP(impl_->originalOutputCodePage);
     if (impl_->outputModeSaved) {
@@ -85,6 +103,11 @@ Terminal::~Terminal() {
     if (impl_->inputModeSaved) {
         SetConsoleMode(impl_->input, impl_->originalInputMode);
     }
+}
+
+void Terminal::setCloseHandler(std::function<void()> onClose) {
+    gCloseHandler = std::move(onClose);
+    SetConsoleCtrlHandler(consoleControl, gCloseHandler ? TRUE : FALSE);
 }
 
 bool Terminal::copyToClipboard(const std::string& text) {

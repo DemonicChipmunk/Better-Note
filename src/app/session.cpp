@@ -106,6 +106,11 @@ std::string Session::documentName() const {
 
 bool Session::hasUnsavedChanges() const { return dirty(); }
 
+void Session::saveOnClose() {
+    if (!dirty()) return;
+    if (!internalPath_.empty() || !externalPath_.empty()) save();
+}
+
 void Session::tick() {
     if (internalPath_.empty()) return;  // only named internal documents autosave
     const std::int64_t now = clock_();
