@@ -53,6 +53,7 @@ std::string formatUtc(std::int64_t unixSeconds) {
 std::string statusLine(const Session& session, std::size_t cols) {
     std::string text = session.documentName();
     if (session.hasUnsavedChanges()) text += " *";
+    if (session.readOnly()) text += " (read-only)";
 
     std::string body;
     if (session.mode() == SessionMode::NamePrompt) {

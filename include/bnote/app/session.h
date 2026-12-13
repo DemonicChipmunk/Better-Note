@@ -43,6 +43,11 @@ public:
     // folder the external-save prompt starts in.
     Session(DocumentStore& store, std::function<std::int64_t()> clock,
             std::string defaultDirectory);
+    ~Session();
+
+    // True when the document is open in another session: it can be read and copied,
+    // but not edited or saved. Close that session and open this file again to edit.
+    bool readOnly() const { return readOnly_; }
 
     void handle(const KeyEvent& event);
     void tick();  // runs autosave if due; called by the main loop
@@ -106,6 +111,10 @@ private:
     void handleRecovery(const KeyEvent& event);
     void handleOpen(const KeyEvent& event);
     void rememberRecent(const std::string& path);
+    // Takes the edit lock on `path` for this session. False if another session has it.
+    bool claim(const std::string& path);
+    void acquireLock(const std::string& path);  // for a document just opened
+    void releaseLock();
     void showRecovery();  // sets the message for the first item, or leaves recovery
     void restoreRecovery();
     void deleteRecovery();
@@ -148,6 +157,8 @@ private:
     std::vector<OpenChoice> choices_;     // files offered by the open picker
     std::size_t choice_ = 0;              // highlighted entry of the open picker
     std::string recentsPath_;             // empty when recent files are not kept
+    std::string lockedPath_;              // the file whose edit lock this session holds
+    bool readOnly_ = false;
     std::vector<std::string> recents_;    // newest first
     bool quitWarned_ = false;
     bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"

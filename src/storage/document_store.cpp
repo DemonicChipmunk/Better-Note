@@ -112,6 +112,59 @@ std::optional<std::string> recoveryPathFor(std::int64_t startedAt) {
     return *folder + "\\unsaved-" + std::to_string(startedAt) + ".txt";
 }
 
+FileDocumentStore::~FileDocumentStore() {
+    for (const auto& held : locks_) CloseHandle(static_cast<HANDLE>(held.second));
+}
+
+namespace {
+
+// Lower case with backslashes, so the same file always gets the same lock.
+std::string lockKey(const std::string& path) {
+    std::string key = path;
+    for (char& c : key) {
+        if (c == '/') c = '\\';
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return key;
+}
+
+// 64-bit FNV-1a as 16 hex digits, to name a lock file.
+std::string hashName(const std::string& text) {
+    std::uint64_t hash = 14695981039346656037ull;
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= 1099511628211ull;
+    }
+    static const char digits[] = "0123456789abcdef";
+    std::string out(16, '0');
+    for (int i = 15; i >= 0; --i, hash >>= 4) out[static_cast<std::size_t>(i)] = digits[hash & 0xF];
+    return out;
+}
+
+}  // namespace
+
+bool FileDocumentStore::tryLock(const std::string& path) {
+    const std::string key = lockKey(path);
+    if (locks_.count(key) != 0) return true;
+    const std::optional<std::string> folder = storageFolder(L"locks");
+    if (!folder) return false;
+    // Opened with no sharing, so no other session can open the lock file while it is
+    // held. Windows closes the handle when the process ends, even after a crash.
+    const std::wstring file = widen(*folder + "\\" + hashName(key) + ".lock");
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                           OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    locks_[key] = h;
+    return true;
+}
+
+void FileDocumentStore::unlock(const std::string& path) {
+    auto it = locks_.find(lockKey(path));
+    if (it == locks_.end()) return;
+    CloseHandle(static_cast<HANDLE>(it->second));
+    locks_.erase(it);
+}
+
 std::vector<std::string> listRecoveryFiles() {
     std::vector<std::string> paths;
     const std::optional<std::string> folder = storageFolder(L"recovery");

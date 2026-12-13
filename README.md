@@ -57,6 +57,13 @@ F12 saves a plain-text copy outside the storage folder. It prompts for a path,
 which defaults to the terminal's working directory. The copy contains only the
 text, with no version history.
 
+## Opening files in more than one window
+
+A file can be edited in one bnote session at a time. A second session that opens
+the same file gets it read-only: it can be read, moved around and copied, but not
+changed or saved, and the status row says so. Close the first session, then open
+the file again to edit it.
+
 ## Command line
 
 | Command                 | Action |

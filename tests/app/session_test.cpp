@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "bnote/storage/document_file.h"
@@ -36,6 +37,8 @@ public:
     bool remove(const std::string& path) override {
         return files.erase(path) > 0;
     }
+    bool tryLock(const std::string& path) override { return locks.insert(path).second; }
+    void unlock(const std::string& path) override { locks.erase(path); }
     bool write(const std::string& path, const std::string& bytes) override {
         ++writes;
         if (failWrites) return false;
@@ -44,6 +47,7 @@ public:
     }
 
     std::map<std::string, std::string> files;
+    std::set<std::string> locks;
     bool failWrites = false;
     int writes = 0;
 };
@@ -840,4 +844,56 @@ TEST_F(SessionTest, NoRecentFilesIsReported) {
     session.offerRecentFiles();
     EXPECT_EQ(session.message(), "No recent files.");
     EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionTest, SecondSessionOnSameFileIsReadOnly) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument("C:\\work\\a.txt"));
+    EXPECT_TRUE(other.readOnly());
+    EXPECT_FALSE(session.readOnly());
+
+    other.handle({KeyType::Char, U'x'});
+    other.handle({KeyType::Enter, U'\0'});
+    other.handle({KeyType::Backspace, U'\0'});
+    other.handle({KeyType::Save, U'\0'});
+    EXPECT_EQ(other.editor().text(), "plain");
+    EXPECT_FALSE(other.hasUnsavedChanges());
+    EXPECT_EQ(store.files["C:\\work\\a.txt"], "plain");
+}
+
+TEST_F(SessionTest, ReadOnlySessionCanStillMoveAround) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument("C:\\work\\a.txt"));
+    other.handle({KeyType::Left, U'\0'});
+    EXPECT_EQ(other.editor().buffer().col(), 4u);
+}
+
+TEST_F(SessionTest, ClosingTheFirstSessionLetsTheNextOneEdit) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    std::optional<Session> first;
+    first.emplace(store, [this] { return now; }, kDefaultDir);
+    ASSERT_TRUE(first->openDocument("C:\\work\\a.txt"));
+
+    Session second{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(second.openDocument("C:\\work\\a.txt"));
+    EXPECT_TRUE(second.readOnly());
+
+    first.reset();
+    EXPECT_TRUE(second.readOnly());  // it stays read-only until it is opened again
+
+    Session next{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(next.openDocument("C:\\work\\a.txt"));
+    EXPECT_FALSE(next.readOnly());
+}
+
+TEST_F(SessionTest, ReadOnlyFileIsNamedInTheStatusRow) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument("C:\\work\\a.txt"));
+    EXPECT_NE(other.message().find("read-only"), std::string::npos);
 }

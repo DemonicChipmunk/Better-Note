@@ -35,6 +35,17 @@ TEST(DocumentStoreTest, WriteFailsForMissingFolder) {
     EXPECT_FALSE(store.write(path, "x"));
 }
 
+TEST(DocumentStoreTest, LockIsHeldByOneStoreAtATime) {
+    FileDocumentStore first;
+    FileDocumentStore second;
+    const std::string path = "C:\\bnote_lock_test\\held.bnote";
+    EXPECT_TRUE(first.tryLock(path));
+    EXPECT_FALSE(second.tryLock(path));
+    first.unlock(path);
+    EXPECT_TRUE(second.tryLock(path));
+    second.unlock(path);
+}
+
 TEST(DocumentStoreTest, ReadFailsForMissingFile) {
     FileDocumentStore store;
     std::string out;

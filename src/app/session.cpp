@@ -52,6 +52,29 @@ Session::Session(DocumentStore& store, std::function<std::int64_t()> clock,
                  std::string defaultDirectory)
     : store_(store), clock_(std::move(clock)), defaultDirectory_(std::move(defaultDirectory)) {}
 
+Session::~Session() { releaseLock(); }
+
+void Session::releaseLock() {
+    if (lockedPath_.empty()) return;
+    store_.unlock(lockedPath_);
+    lockedPath_.clear();
+}
+
+bool Session::claim(const std::string& path) {
+    if (path == lockedPath_) return true;
+    // Take the new lock before giving up the old one, so a refusal changes nothing.
+    if (!store_.tryLock(path)) return false;
+    if (!lockedPath_.empty()) store_.unlock(lockedPath_);
+    lockedPath_ = path;
+    return true;
+}
+
+void Session::acquireLock(const std::string& path) {
+    releaseLock();
+    readOnly_ = !store_.tryLock(path);
+    if (!readOnly_) lockedPath_ = path;
+}
+
 void Session::handle(const KeyEvent& event) {
     message_.clear();
     switch (mode_) {
@@ -74,13 +97,14 @@ void Session::setScreenSize(std::size_t rows, std::size_t cols) {
 std::vector<Shortcut> Session::shortcuts() const {
     switch (mode_) {
     case SessionMode::Editing: {
-        std::vector<Shortcut> keys{
-            {"Ctrl+S", "Save"},
+        std::vector<Shortcut> keys;
+        if (!readOnly_) keys.push_back({"Ctrl+S", "Save"});
+        keys.insert(keys.end(), {
             {"F12", "Save as"},
             {"Ctrl+R", "History"},
             {"Ctrl+W", editor_.wrapping() ? "Wrap: on" : "Wrap: off"},
             {"Shift+Arrows", "Select"},
-        };
+        });
         if (editor_.hasSelection()) {
             keys.push_back({"Ctrl+C", "Copy"});
             keys.push_back({"Esc", "Clear selection"});
@@ -116,7 +140,7 @@ bool Session::hasUnsavedChanges() const { return dirty(); }
 void Session::setRecoveryPath(std::string path) { recoveryPath_ = std::move(path); }
 
 void Session::saveOnClose() {
-    if (!dirty()) return;
+    if (!dirty() || readOnly_) return;
     if (!internalPath_.empty() || !externalPath_.empty()) {
         save();
         return;
@@ -126,7 +150,7 @@ void Session::saveOnClose() {
 }
 
 void Session::tick() {
-    if (internalPath_.empty()) return;  // only named internal documents autosave
+    if (internalPath_.empty() || readOnly_) return;  // only named internal documents autosave
     const std::int64_t now = clock_();
     if (!autosave_.due(now)) return;
     if (!dirty()) {
@@ -141,6 +165,12 @@ void Session::tick() {
 }
 
 void Session::handleEditing(const KeyEvent& event) {
+    const bool changesText = event.type == KeyType::Char || event.type == KeyType::Enter ||
+                             event.type == KeyType::Backspace || event.type == KeyType::Save;
+    if (readOnly_ && changesText) {
+        message_ = "Read-only: this file is open in another session.";
+        return;
+    }
     switch (event.type) {
     case KeyType::Save:
         if (internalPath_.empty() && externalPath_.empty()) {
@@ -220,12 +250,14 @@ bool Session::openDocument(const std::string& path) {
             message_ = "Could not open " + displayName(path) + ": the file is damaged.";
             return false;
         }
+        acquireLock(path);
         editor_.setText(doc->current);
         history_ = VersionHistory(doc->versions);
         internalPath_ = path;
         externalPath_.clear();
         savedText_ = doc->current;
     } else {
+        acquireLock(path);
         editor_.setText(bytes);
         history_ = VersionHistory();
         internalPath_.clear();
@@ -238,7 +270,8 @@ bool Session::openDocument(const std::string& path) {
     autosave_.noteSaved();
     mode_ = SessionMode::Editing;
     rememberRecent(path);
-    message_ = "Opened " + displayName(path) + ".";
+    message_ = readOnly_ ? "Opened " + displayName(path) + " read-only: another session has it open."
+                         : "Opened " + displayName(path) + ".";
     return true;
 }
 
@@ -434,7 +467,12 @@ void Session::handleHistory(const KeyEvent& event) {
         if (selection_ > 0) --selection_;
         return;
     case KeyType::Char:
-        if (event.ch == U'r' || event.ch == U'R') revertSelected();
+        if (event.ch != U'r' && event.ch != U'R') return;
+        if (readOnly_) {
+            message_ = "Read-only: this file is open in another session.";
+            return;
+        }
+        revertSelected();
         return;
     case KeyType::Escape:
         mode_ = SessionMode::Editing;
@@ -471,6 +509,10 @@ void Session::confirmPrompt() {
             message_ = "A document named \"" + name + "\" already exists.";
             return;
         }
+        if (!claim(*path)) {
+            message_ = "That document is open in another session.";
+            return;
+        }
         if (!saveInternal(*path)) return;
         internalPath_ = *path;
     } else {
@@ -490,6 +532,11 @@ void Session::confirmPrompt() {
         if (path != externalPath_ && path != pendingOverwrite_ && store_.exists(path)) {
             pendingOverwrite_ = path;
             message_ = "File exists. Press Ctrl+S again to overwrite.";
+            return;
+        }
+        // A copy saved from a named document leaves the document's own lock where it is.
+        if (internalPath_.empty() && !claim(path)) {
+            message_ = "That file is open in another session.";
             return;
         }
         if (!saveExternal(path)) return;

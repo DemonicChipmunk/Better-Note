@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,15 +19,28 @@ public:
     virtual bool read(const std::string& path, std::string& bytes) const = 0;
     virtual bool write(const std::string& path, const std::string& bytes) = 0;  // false on failure
     virtual bool remove(const std::string& path) = 0;  // false on failure
+
+    // Marks `path` as being edited by one session at a time. Returns false if another
+    // session already holds it. The default never refuses, for stores without sharing.
+    virtual bool tryLock(const std::string& path) { (void)path; return true; }
+    virtual void unlock(const std::string& path) { (void)path; }
 };
 
 // Real implementation (Windows file API).
 class FileDocumentStore : public DocumentStore {
 public:
+    ~FileDocumentStore() override;
+
     bool exists(const std::string& path) const override;
     bool read(const std::string& path, std::string& bytes) const override;
     bool write(const std::string& path, const std::string& bytes) override;
     bool remove(const std::string& path) override;
+    bool tryLock(const std::string& path) override;
+    void unlock(const std::string& path) override;
+
+private:
+    // Lock key -> Windows file handle kept open while the lock is held.
+    std::map<std::string, void*> locks_;
 };
 
 // %LOCALAPPDATA%\bnote\documents\<name>.bnote; creates the folder if needed.
