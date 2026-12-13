@@ -168,3 +168,12 @@ TEST(KeyDecoderTest, UnsupportedCsiSequenceIsUnknownAndDecoderResets) {
     EXPECT_EQ(decodeAll("\x1b[3~x"),
               (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}, {KeyType::Char, 'x'}}));
 }
+
+TEST(KeyDecoderTest, CtrlCDecodesToCopy) {
+    EXPECT_EQ(decodeAll("\x03"), (std::vector<KeyEvent>{{KeyType::Copy, '\0'}}));
+}
+
+TEST(KeyDecoderTest, ShiftedArrowKeysDecodeToSelectionKeys) {
+    EXPECT_EQ(decodeAll("\x1b[1;2A\x1b[1;2D"),
+              (std::vector<KeyEvent>{{KeyType::ShiftUp, '\0'}, {KeyType::ShiftLeft, '\0'}}));
+}

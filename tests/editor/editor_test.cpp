@@ -157,3 +157,52 @@ TEST(EditorTest, SetTextScrollsCursorIntoView) {
 
     EXPECT_EQ(editor.viewport().top(), 3u);
 }
+
+TEST(EditorTest, ShiftLeftSelectsBackwardsAndSelectedTextReturnsIt) {
+    Editor editor;
+    editor.setText("abc");
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::ShiftLeft);
+    EXPECT_TRUE(editor.hasSelection());
+    EXPECT_EQ(editor.selectedText(), "bc");
+}
+
+TEST(EditorTest, TypingReplacesTheSelection) {
+    Editor editor;
+    editor.setText("abc");
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::Char, U'X');
+    EXPECT_EQ(editor.text(), "aX");
+    EXPECT_FALSE(editor.hasSelection());
+}
+
+TEST(EditorTest, BackspaceDeletesOnlyTheSelection) {
+    Editor editor;
+    editor.setText("abc");
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::Backspace);
+    EXPECT_EQ(editor.text(), "ab");
+    press(editor, KeyType::Backspace);
+    EXPECT_EQ(editor.text(), "a");
+}
+
+TEST(EditorTest, PlainArrowAndEscapeClearTheSelection) {
+    Editor editor;
+    editor.setText("abc");
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::Left);
+    EXPECT_FALSE(editor.hasSelection());
+
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::Escape);
+    EXPECT_FALSE(editor.hasSelection());
+    EXPECT_EQ(editor.text(), "abc");
+}
+
+TEST(EditorTest, SelectionAcrossLinesCopiesTheNewline) {
+    Editor editor;
+    editor.setText("ab\ncd");
+    press(editor, KeyType::ShiftUp);
+    EXPECT_EQ(editor.selectedText(), "\ncd");
+}

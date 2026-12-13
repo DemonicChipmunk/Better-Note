@@ -13,7 +13,7 @@
 
 namespace bnote {
 
-enum class SessionMode { Editing, NamePrompt, History };
+enum class SessionMode { Editing, NamePrompt, History, ConfirmExit };
 enum class SaveTarget { Internal, External };
 
 // One open document: routes keys to the editor, the name prompt, or the
@@ -28,6 +28,10 @@ public:
 
     void handle(const KeyEvent& event);
     void tick();  // runs autosave if due; called by the main loop
+
+    // Where Ctrl+C copies the selection. Returns false if the clipboard could not be written.
+    // Without one set, copying reports a failure.
+    void setClipboardWriter(std::function<bool(const std::string&)> writer);
 
     // Tells the session the size of the whole screen. The editor gets every row
     // but the last, which is the status row (at least one row).
@@ -48,10 +52,14 @@ private:
     void handleEditing(const KeyEvent& event);
     void handlePrompt(const KeyEvent& event);
     void handleHistory(const KeyEvent& event);
+    void handleExitConfirm(const KeyEvent& event);
 
     void confirmPrompt();
     void openPrompt(SaveTarget target);
     void quit();
+    void requestExit();   // Ctrl+C with nothing selected
+    void copySelection();
+    void saveAndExit();
     bool dirty() const;
 
     // Saves to the chosen target. Returns false (and sets the message) on failure.
@@ -79,7 +87,9 @@ private:
     std::string pendingOverwrite_;  // existing external path awaiting a second confirm
     std::string savedText_;     // text as of the last successful save
     bool quitWarned_ = false;
+    bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"
     bool quit_ = false;
+    std::function<bool(const std::string&)> clipboard_;
 };
 
 }  // namespace bnote

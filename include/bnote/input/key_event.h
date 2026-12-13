@@ -17,6 +17,11 @@ enum class KeyType {
     History,
     SaveExternal,
     Escape,
+    Copy,       // Ctrl+C: copy the selection, or exit when nothing is selected
+    ShiftUp,    // Shift with an arrow key: extend the selection
+    ShiftDown,
+    ShiftLeft,
+    ShiftRight,
     Unknown,
 };
 

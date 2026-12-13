@@ -13,11 +13,13 @@ write, and use the arrow keys to move the cursor.
 | Enter          | Start a new line               |
 | Backspace      | Delete the character before the cursor |
 | Arrow keys     | Move the cursor (Up/Down move by screen row when wrapping) |
+| Shift+Arrows   | Select text from the cursor; typing or Backspace replaces the selection |
+| Ctrl+C         | Copy the selection to the clipboard; with nothing selected, exit (asks to save first if there are unsaved changes) |
 | Ctrl+W         | Turn line wrapping on or off    |
 | Ctrl+S         | Save (a new document asks for a name first) |
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
 | Ctrl+R         | Open version history (Up/Down select, `r` reverts, Esc closes) |
-| Esc            | Cancel a prompt or close version history |
+| Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 
 Long lines wrap at the window width by default. With wrapping off, each line

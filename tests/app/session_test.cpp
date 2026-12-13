@@ -567,3 +567,87 @@ TEST_F(SessionTest, OverwriteCheckUsesPathWithoutTrailingDots) {
     EXPECT_EQ(store.files[path], "new");
     EXPECT_EQ(store.files.size(), 1u);
 }
+
+TEST_F(SessionTest, CtrlCWithoutSelectionQuitsWhenClean) {
+    press(KeyType::Copy);
+    EXPECT_TRUE(session.quitRequested());
+}
+
+TEST_F(SessionTest, CtrlCWithUnsavedChangesAsksBeforeExiting) {
+    type("draft");
+    press(KeyType::Copy);
+    EXPECT_FALSE(session.quitRequested());
+    EXPECT_EQ(session.mode(), SessionMode::ConfirmExit);
+}
+
+TEST_F(SessionTest, DiscardInExitPromptQuitsWithoutSaving) {
+    type("draft");
+    press(KeyType::Copy);
+    press(KeyType::Char, U'd');
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionTest, EscapeCancelsTheExitPrompt) {
+    type("draft");
+    press(KeyType::Copy);
+    press(KeyType::Escape);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_FALSE(session.quitRequested());
+}
+
+TEST_F(SessionTest, SaveInExitPromptSavesNamedDocumentAndQuits) {
+    saveAs("notes");
+    type("more");
+    press(KeyType::Copy);
+    press(KeyType::Char, U's');
+    EXPECT_TRUE(session.quitRequested());
+    ASSERT_TRUE(bnote::parseDocument(store.files[pathFor("notes")]).has_value());
+    EXPECT_EQ(bnote::parseDocument(store.files[pathFor("notes")])->current, "more");
+}
+
+TEST_F(SessionTest, SaveInExitPromptOnUnnamedDocumentAsksForNameThenQuits) {
+    type("hi");
+    press(KeyType::Copy);
+    press(KeyType::Char, U's');
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_FALSE(session.quitRequested());
+    type("draft");
+    press(KeyType::Save);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(bnote::parseDocument(store.files[pathFor("draft")])->current, "hi");
+}
+
+TEST_F(SessionTest, FailedSaveInExitPromptKeepsEditing) {
+    saveAs("notes");
+    type("more");
+    press(KeyType::Copy);
+    store.failWrites = true;
+    press(KeyType::Char, U's');
+    EXPECT_FALSE(session.quitRequested());
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_NE(session.message().find("Could not save"), std::string::npos);
+}
+
+TEST_F(SessionTest, CtrlCWithSelectionCopiesAndKeepsEditing) {
+    std::string copied;
+    session.setClipboardWriter([&copied](const std::string& text) {
+        copied = text;
+        return true;
+    });
+    type("abc");
+    press(KeyType::ShiftLeft);
+    press(KeyType::Copy);
+    EXPECT_EQ(copied, "c");
+    EXPECT_FALSE(session.quitRequested());
+    EXPECT_EQ(session.message(), "Copied 1 character.");
+}
+
+TEST_F(SessionTest, FailedClipboardWriteIsReported) {
+    session.setClipboardWriter([](const std::string&) { return false; });
+    type("abc");
+    press(KeyType::ShiftLeft);
+    press(KeyType::Copy);
+    EXPECT_EQ(session.message(), "Could not copy to the clipboard.");
+    EXPECT_FALSE(session.quitRequested());
+}

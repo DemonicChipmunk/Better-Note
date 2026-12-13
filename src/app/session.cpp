@@ -54,9 +54,10 @@ Session::Session(DocumentStore& store, std::function<std::int64_t()> clock,
 void Session::handle(const KeyEvent& event) {
     message_.clear();
     switch (mode_) {
-    case SessionMode::Editing:    handleEditing(event); break;
-    case SessionMode::NamePrompt: handlePrompt(event); break;
-    case SessionMode::History:    handleHistory(event); break;
+    case SessionMode::Editing:     handleEditing(event); break;
+    case SessionMode::NamePrompt:  handlePrompt(event); break;
+    case SessionMode::History:     handleHistory(event); break;
+    case SessionMode::ConfirmExit: handleExitConfirm(event); break;
     }
     // The quit warning only holds for the key press straight after it.
     if (event.type != KeyType::Quit) quitWarned_ = false;
@@ -108,7 +109,12 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::Quit:
         quit();
         return;
-    case KeyType::Escape:
+    case KeyType::Copy:
+        if (editor_.hasSelection()) {
+            copySelection();
+        } else {
+            requestExit();
+        }
         return;
     case KeyType::Char:
     case KeyType::Enter:
@@ -120,10 +126,65 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::Down:
     case KeyType::Left:
     case KeyType::Right:
+    case KeyType::ShiftUp:
+    case KeyType::ShiftDown:
+    case KeyType::ShiftLeft:
+    case KeyType::ShiftRight:
     case KeyType::ToggleWrap:
+    case KeyType::Escape:
     case KeyType::Unknown:
         editor_.handle(event);
         return;
+    }
+}
+
+void Session::handleExitConfirm(const KeyEvent& event) {
+    if (event.type == KeyType::Escape) {
+        mode_ = SessionMode::Editing;
+        return;
+    }
+    if (event.type != KeyType::Char) return;
+    if (event.ch == U's' || event.ch == U'S') {
+        saveAndExit();
+    } else if (event.ch == U'd' || event.ch == U'D') {
+        quit_ = true;  // discard the unsaved changes
+    }
+}
+
+void Session::setClipboardWriter(std::function<bool(const std::string&)> writer) {
+    clipboard_ = std::move(writer);
+}
+
+void Session::requestExit() {
+    if (!dirty()) {
+        quit_ = true;
+        return;
+    }
+    mode_ = SessionMode::ConfirmExit;
+    message_ = "Unsaved changes. S save and exit, D discard and exit, Esc cancel.";
+}
+
+void Session::copySelection() {
+    const std::string text = editor_.selectedText();
+    if (!clipboard_ || !clipboard_(text)) {
+        message_ = "Could not copy to the clipboard.";
+        return;
+    }
+    const std::size_t count = codePointCount(text);
+    message_ = "Copied " + std::to_string(count) + (count == 1 ? " character." : " characters.");
+}
+
+void Session::saveAndExit() {
+    if (internalPath_.empty() && externalPath_.empty()) {
+        // Nothing has been named yet: ask for a name, then quit once it is saved.
+        quitAfterSave_ = true;
+        openPrompt(SaveTarget::Internal);
+        return;
+    }
+    if (save()) {
+        quit_ = true;
+    } else {
+        mode_ = SessionMode::Editing;  // the save error is shown; the user keeps editing
     }
 }
 
@@ -144,6 +205,7 @@ void Session::handlePrompt(const KeyEvent& event) {
     case KeyType::Escape:
         prompt_.clear();
         pendingOverwrite_.clear();
+        quitAfterSave_ = false;
         mode_ = SessionMode::Editing;
         return;
     default:
@@ -224,6 +286,10 @@ void Session::confirmPrompt() {
     pendingOverwrite_.clear();
     prompt_.clear();
     mode_ = SessionMode::Editing;
+    if (quitAfterSave_) {
+        quitAfterSave_ = false;
+        quit_ = true;
+    }
 }
 
 void Session::quit() {

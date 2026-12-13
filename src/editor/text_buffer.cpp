@@ -76,4 +76,34 @@ void TextBuffer::moveTo(std::size_t row, std::size_t col) {
     col_ = std::min(col, codePointCount(lines_[row_]));
 }
 
+std::string TextBuffer::textBetween(std::size_t row1, std::size_t col1,
+                                    std::size_t row2, std::size_t col2) const {
+    if (row1 == row2) {
+        const std::string& line = lines_[row1];
+        const std::size_t start = byteOffset(line, col1);
+        return line.substr(start, byteOffset(line, col2) - start);
+    }
+    std::string out = lines_[row1].substr(byteOffset(lines_[row1], col1));
+    for (std::size_t r = row1 + 1; r < row2; ++r) {
+        out += '\n';
+        out += lines_[r];
+    }
+    out += '\n';
+    out += lines_[row2].substr(0, byteOffset(lines_[row2], col2));
+    return out;
+}
+
+void TextBuffer::eraseBetween(std::size_t row1, std::size_t col1,
+                              std::size_t row2, std::size_t col2) {
+    const std::string& first = lines_[row1];
+    const std::string& last = lines_[row2];
+    std::string joined = first.substr(0, byteOffset(first, col1));
+    joined += last.substr(byteOffset(last, col2));
+    lines_[row1] = joined;
+    lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(row1) + 1,
+                 lines_.begin() + static_cast<std::ptrdiff_t>(row2) + 1);
+    row_ = row1;
+    col_ = col1;
+}
+
 } // namespace bnote

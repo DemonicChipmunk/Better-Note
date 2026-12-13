@@ -245,3 +245,39 @@ TEST(TextBufferTest, MoveUpOnFirstLineAndDownOnLastLineDoNothing) {
     EXPECT_EQ(buffer.row(), 0u);
     EXPECT_EQ(buffer.col(), 2u);
 }
+
+namespace {
+
+// Builds a buffer whose text is `text`, with '\n' starting new lines.
+bnote::TextBuffer bufferWith(const std::string& text) {
+    bnote::TextBuffer buffer;
+    for (char c : text) {
+        if (c == '\n') {
+            buffer.newline();
+        } else {
+            buffer.insert(static_cast<char32_t>(c));
+        }
+    }
+    return buffer;
+}
+
+}  // namespace
+
+TEST(TextBufferTest, TextBetweenOnOneLineReturnsThatSlice) {
+    const bnote::TextBuffer buffer = bufferWith("hello");
+    EXPECT_EQ(buffer.textBetween(0, 1, 0, 4), "ell");
+}
+
+TEST(TextBufferTest, TextBetweenLinesIncludesTheNewlines) {
+    const bnote::TextBuffer buffer = bufferWith("ab\ncd\nef");
+    EXPECT_EQ(buffer.textBetween(0, 1, 2, 1), "b\ncd\ne");
+}
+
+TEST(TextBufferTest, EraseBetweenJoinsTheOuterParts) {
+    bnote::TextBuffer buffer = bufferWith("ab\ncd\nef");
+    buffer.eraseBetween(0, 1, 2, 1);
+    ASSERT_EQ(buffer.lines().size(), 1u);
+    EXPECT_EQ(buffer.lines()[0], "af");
+    EXPECT_EQ(buffer.row(), 0u);
+    EXPECT_EQ(buffer.col(), 1u);
+}

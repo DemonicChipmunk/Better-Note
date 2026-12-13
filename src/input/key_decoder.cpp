@@ -10,6 +10,7 @@ constexpr char kCtrlW = '\x17';
 constexpr std::size_t kMaxCsiParams = 16;
 constexpr char kCtrlS = '\x13';
 constexpr char kCtrlR = '\x12';
+constexpr char kCtrlC = '\x03';
 constexpr char kBackspace = '\x08';
 constexpr char kDelete = '\x7f';
 
@@ -29,6 +30,9 @@ KeyEvent decodeNormal(char c) {
     if (c == kCtrlR) {
         return KeyEvent{KeyType::History};
     }
+    if (c == kCtrlC) {
+        return KeyEvent{KeyType::Copy};
+    }
     if (c == kCtrlW) {
         return KeyEvent{KeyType::ToggleWrap};
     }
@@ -44,6 +48,14 @@ bool isCsiParameterByte(char c) {
 
 bool isContinuationByte(unsigned char c) {
     return (c & 0xC0) == 0x80;
+}
+
+// An arrow key: "ESC [ A" is plain, "ESC [ 1;2 A" is the same key with Shift.
+KeyType arrowKey(const std::string& params, bool overflow, KeyType plain, KeyType shifted) {
+    if (overflow) return KeyType::Unknown;
+    if (params.empty()) return plain;
+    if (params == "1;2") return shifted;
+    return KeyType::Unknown;
 }
 
 } // namespace
@@ -90,10 +102,10 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
         state_ = State::Normal;
         switch (c) {
         case '~': return {KeyEvent{!csiOverflow_ && csiParams_ == "24" ? KeyType::SaveExternal : KeyType::Unknown}};
-        case 'A': return {KeyEvent{KeyType::Up}};
-        case 'B': return {KeyEvent{KeyType::Down}};
-        case 'C': return {KeyEvent{KeyType::Right}};
-        case 'D': return {KeyEvent{KeyType::Left}};
+        case 'A': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Up, KeyType::ShiftUp)}};
+        case 'B': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Down, KeyType::ShiftDown)}};
+        case 'C': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Right, KeyType::ShiftRight)}};
+        case 'D': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Left, KeyType::ShiftLeft)}};
         default:  return {KeyEvent{KeyType::Unknown}};
         }
 

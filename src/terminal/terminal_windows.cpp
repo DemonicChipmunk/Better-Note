@@ -15,16 +15,22 @@ namespace {
 constexpr const char* kEnterAlternateScreen = "\x1b[?1049h";
 constexpr const char* kLeaveAlternateScreen = "\x1b[?1049l\x1b[?25h";
 
-// Maps the second byte of a Windows extended key code to the ANSI sequence used on other platforms.
-const char* arrowSequence(wint_t code) {
+// Maps the second byte of a Windows extended key code to the ANSI sequence used on other
+// platforms. Arrow keys held with Shift use the xterm form "ESC [ 1 ; 2 <letter>".
+const char* arrowSequence(wint_t code, bool shifted) {
     switch (code) {
-    case 'H': return "\x1b[A"; // up
-    case 'P': return "\x1b[B"; // down
-    case 'M': return "\x1b[C"; // right
-    case 'K': return "\x1b[D"; // left
+    case 'H': return shifted ? "\x1b[1;2A" : "\x1b[A"; // up
+    case 'P': return shifted ? "\x1b[1;2B" : "\x1b[B"; // down
+    case 'M': return shifted ? "\x1b[1;2C" : "\x1b[C"; // right
+    case 'K': return shifted ? "\x1b[1;2D" : "\x1b[D"; // left
     case 0x86: return "\x1b[24~"; // F12
     default:  return nullptr;
     }
+}
+
+// Windows does not say whether Shift was held with an arrow key, so ask the keyboard state.
+bool shiftHeld() {
+    return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 }
 
 bool isHighSurrogate(wint_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; }
@@ -37,6 +43,9 @@ struct Terminal::Impl {
     HANDLE output = nullptr;
     DWORD originalOutputMode = 0;
     bool outputModeSaved = false;
+    HANDLE input = nullptr;
+    DWORD originalInputMode = 0;
+    bool inputModeSaved = false;
     UINT originalOutputCodePage = 0;
 };
 
@@ -49,6 +58,16 @@ Terminal::Terminal() : impl_(std::make_unique<Impl>()) {
         impl_->originalOutputMode = mode;
         impl_->outputModeSaved = true;
         SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
+    // Without processed input, Ctrl+C arrives as a key (0x03) instead of stopping the
+    // program, so the editor can copy the selection or ask before exiting.
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD inputMode = 0;
+    if (input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &inputMode)) {
+        impl_->input = input;
+        impl_->originalInputMode = inputMode;
+        impl_->inputModeSaved = true;
+        SetConsoleMode(input, inputMode & ~ENABLE_PROCESSED_INPUT);
     }
     // Output is UTF-8, so the console must decode it as such.
     impl_->originalOutputCodePage = GetConsoleOutputCP();
@@ -63,6 +82,45 @@ Terminal::~Terminal() {
     if (impl_->outputModeSaved) {
         SetConsoleMode(impl_->output, impl_->originalOutputMode);
     }
+    if (impl_->inputModeSaved) {
+        SetConsoleMode(impl_->input, impl_->originalInputMode);
+    }
+}
+
+bool Terminal::copyToClipboard(const std::string& text) {
+    // The clipboard takes UTF-16 text, so convert, then hand over a moveable global block.
+    const int units = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    if (units < 0) {
+        return false;
+    }
+    const std::size_t bytes = (static_cast<std::size_t>(units) + 1) * sizeof(wchar_t);
+    HGLOBAL block = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (block == nullptr) {
+        return false;
+    }
+    wchar_t* data = static_cast<wchar_t*>(GlobalLock(block));
+    if (data == nullptr) {
+        GlobalFree(block);
+        return false;
+    }
+    if (units > 0) {
+        MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), data, units);
+    }
+    data[units] = L'\0';
+    GlobalUnlock(block);
+
+    if (!OpenClipboard(nullptr)) {
+        GlobalFree(block);
+        return false;
+    }
+    EmptyClipboard();
+    // On success the clipboard owns the block; on failure it is still ours to free.
+    const bool ok = SetClipboardData(CF_UNICODETEXT, block) != nullptr;
+    CloseClipboard();
+    if (!ok) {
+        GlobalFree(block);
+    }
+    return ok;
 }
 
 std::optional<char> Terminal::readByte() {
@@ -78,7 +136,8 @@ std::optional<char> Terminal::readByte() {
         const wint_t key = _getwch();
         if (key == 0 || key == 0xE0) {
             // Extended key: the next unit identifies it. Unsupported keys are skipped.
-            const char* sequence = arrowSequence(_getwch());
+            const wint_t extended = _getwch();
+            const char* sequence = arrowSequence(extended, shiftHeld());
             if (sequence != nullptr) {
                 for (const char* p = sequence; *p != '\0'; ++p) {
                     pending.push_back(*p);

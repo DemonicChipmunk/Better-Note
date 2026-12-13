@@ -32,6 +32,9 @@ public:
     // Current working directory as UTF-8 with exactly one trailing backslash.
     std::string currentDirectory() const;
 
+    // Puts UTF-8 text on the system clipboard. Returns false if that failed.
+    bool copyToClipboard(const std::string& text);
+
     // Size of the visible window, in character cells.
     ScreenSize size() const;
 

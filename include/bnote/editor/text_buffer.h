@@ -25,6 +25,13 @@ public:
     // Places the cursor, clamped to the document.
     void moveTo(std::size_t row, std::size_t col);
 
+    // The text from (row1, col1) up to (row2, col2), with lines joined by '\n'.
+    // The start must not come after the end.
+    std::string textBetween(std::size_t row1, std::size_t col1,
+                            std::size_t row2, std::size_t col2) const;
+    // Removes the text from (row1, col1) up to (row2, col2) and leaves the cursor at the start.
+    void eraseBetween(std::size_t row1, std::size_t col1, std::size_t row2, std::size_t col2);
+
     const std::vector<std::string>& lines() const { return lines_; }
     std::size_t row() const { return row_; }
     std::size_t col() const { return col_; }

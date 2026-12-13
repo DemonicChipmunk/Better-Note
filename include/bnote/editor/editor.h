@@ -28,6 +28,12 @@ public:
     // How the document currently appears on screen.
     Layout layout() const;
 
+    // True when a non-empty range is selected. The selection runs from the
+    // anchor (where Shift was first held) to the cursor.
+    bool hasSelection() const;
+    // The selected text, lines joined with '\n'. Empty when nothing is selected.
+    std::string selectedText() const;
+
     bool running() const { return running_; }
     bool wrapping() const { return wrap_; }
     const TextBuffer& buffer() const { return buffer_; }
@@ -35,12 +41,17 @@ public:
 
 private:
     void moveVertically(bool up);
+    void moveCursor(const KeyEvent& event);
+    void deleteSelection();
     void updateView();
 
     TextBuffer buffer_;
     Viewport viewport_{1, 80};
     bool wrap_ = true;
     bool running_ = true;
+    bool selecting_ = false;
+    std::size_t anchorRow_ = 0;
+    std::size_t anchorCol_ = 0;
 };
 
 } // namespace bnote

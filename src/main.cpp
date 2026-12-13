@@ -36,6 +36,8 @@ int runEditor() {
     bnote::Session session(
         store, [] { return static_cast<std::int64_t>(std::time(nullptr)); },
         terminal.currentDirectory());
+    session.setClipboardWriter(
+        [&terminal](const std::string& text) { return terminal.copyToClipboard(text); });
     bnote::KeyDecoder decoder;
 
     bnote::ScreenSize screen = terminal.size();
