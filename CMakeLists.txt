@@ -39,6 +39,7 @@ add_library(bnote_core STATIC
     src/editor/viewport.cpp
     src/input/key_decoder.cpp
     src/render/renderer.cpp
+    src/storage/document_file.cpp
     src/terminal/terminal_windows.cpp
     src/text/utf8.cpp
 )
@@ -71,6 +72,7 @@ if(BNOTE_BUILD_TESTS)
         tests/editor/viewport_test.cpp
         tests/input/key_decoder_test.cpp
         tests/render/renderer_test.cpp
+        tests/storage/document_file_test.cpp
         tests/text/utf8_test.cpp
     )
     target_link_libraries(bnote_tests PRIVATE bnote_core GTest::gtest_main)
