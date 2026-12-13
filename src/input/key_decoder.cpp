@@ -7,6 +7,8 @@ namespace {
 constexpr char kEscape = '\x1b';
 constexpr char kCtrlQ = '\x11';
 constexpr char kCtrlW = '\x17';
+constexpr char kCtrlS = '\x13';
+constexpr char kCtrlR = '\x12';
 constexpr char kBackspace = '\x08';
 constexpr char kDelete = '\x7f';
 
@@ -19,6 +21,12 @@ KeyEvent decodeNormal(char c) {
     }
     if (c == kCtrlQ) {
         return KeyEvent{KeyType::Quit};
+    }
+    if (c == kCtrlS) {
+        return KeyEvent{KeyType::Save};
+    }
+    if (c == kCtrlR) {
+        return KeyEvent{KeyType::History};
     }
     if (c == kCtrlW) {
         return KeyEvent{KeyType::ToggleWrap};
@@ -56,12 +64,13 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
     case State::Escape:
         if (c == '[') {
             state_ = State::Csi;
+            csiParams_.clear();
             return {};
         }
         // A lone escape followed by something else: report it, then handle the byte normally.
         state_ = State::Normal;
         {
-            std::vector<KeyEvent> events{KeyEvent{KeyType::Unknown}};
+            std::vector<KeyEvent> events{KeyEvent{KeyType::Escape}};
             const auto rest = feed(c);
             events.insert(events.end(), rest.begin(), rest.end());
             return events;
@@ -69,10 +78,12 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
 
     case State::Csi:
         if (isCsiParameterByte(c)) {
+            csiParams_.push_back(c);
             return {};
         }
         state_ = State::Normal;
         switch (c) {
+        case '~': return {KeyEvent{csiParams_ == "24" ? KeyType::SaveExternal : KeyType::Unknown}};
         case 'A': return {KeyEvent{KeyType::Up}};
         case 'B': return {KeyEvent{KeyType::Down}};
         case 'C': return {KeyEvent{KeyType::Right}};
@@ -101,6 +112,14 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
             events.insert(events.end(), rest.begin(), rest.end());
             return events;
         }
+    }
+    return {};
+}
+
+std::vector<KeyEvent> KeyDecoder::flush() {
+    if (state_ == State::Escape) {
+        state_ = State::Normal;
+        return {KeyEvent{KeyType::Escape}};
     }
     return {};
 }

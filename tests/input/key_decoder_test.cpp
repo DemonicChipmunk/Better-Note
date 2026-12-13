@@ -66,9 +66,49 @@ TEST(KeyDecoderTest, CtrlQBecomesQuit) {
     EXPECT_EQ(decodeAll("\x11"), (std::vector<KeyEvent>{{KeyType::Quit, '\0'}}));
 }
 
-TEST(KeyDecoderTest, EscapeNotFollowedByBracketIsUnknownThenKeyIsReprocessed) {
+TEST(KeyDecoderTest, EscapeNotFollowedByBracketIsEscapeThenKeyIsReprocessed) {
     EXPECT_EQ(decodeAll("\x1bx"),
-              (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}, {KeyType::Char, 'x'}}));
+              (std::vector<KeyEvent>{{KeyType::Escape, '\0'}, {KeyType::Char, 'x'}}));
+}
+
+TEST(KeyDecoderTest, CtrlSDecodesToSave) {
+    KeyDecoder decoder;
+    EXPECT_EQ(decoder.feed('\x13'), std::vector<KeyEvent>{KeyEvent{KeyType::Save}});
+}
+
+TEST(KeyDecoderTest, CtrlRDecodesToHistory) {
+    KeyDecoder decoder;
+    EXPECT_EQ(decoder.feed('\x12'), std::vector<KeyEvent>{KeyEvent{KeyType::History}});
+}
+
+TEST(KeyDecoderTest, F12DecodesToSaveExternal) {
+    EXPECT_EQ(decodeAll("\x1b[24~"), std::vector<KeyEvent>{KeyEvent{KeyType::SaveExternal}});
+}
+
+TEST(KeyDecoderTest, LoneEscapeIsEscapeAfterFlush) {
+    KeyDecoder decoder;
+    EXPECT_TRUE(decoder.feed('\x1b').empty());
+    EXPECT_EQ(decoder.flush(), std::vector<KeyEvent>{KeyEvent{KeyType::Escape}});
+    EXPECT_TRUE(decoder.flush().empty());
+}
+
+TEST(KeyDecoderTest, EscapeThenCharYieldsEscapeAndChar) {
+    KeyDecoder decoder;
+    EXPECT_TRUE(decoder.feed('\x1b').empty());
+    EXPECT_EQ(decoder.feed('x'),
+              (std::vector<KeyEvent>{{KeyType::Escape, '\0'}, {KeyType::Char, 'x'}}));
+}
+
+TEST(KeyDecoderTest, FlushDoesNothingMidCsiSequence) {
+    KeyDecoder decoder;
+    decoder.feed('\x1b');
+    decoder.feed('[');
+    EXPECT_TRUE(decoder.flush().empty());
+    EXPECT_EQ(decoder.feed('A'), std::vector<KeyEvent>{KeyEvent{KeyType::Up}});
+}
+
+TEST(KeyDecoderTest, TildeWithOtherParameterIsUnknown) {
+    EXPECT_EQ(decodeAll("\x1b[5~"), std::vector<KeyEvent>{KeyEvent{KeyType::Unknown}});
 }
 
 TEST(KeyDecoderTest, UnsupportedControlCharacterIsUnknown) {

@@ -22,6 +22,7 @@ const char* arrowSequence(wint_t code) {
     case 'P': return "\x1b[B"; // down
     case 'M': return "\x1b[C"; // right
     case 'K': return "\x1b[D"; // left
+    case 0x86: return "\x1b[24~"; // F12
     default:  return nullptr;
     }
 }

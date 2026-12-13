@@ -13,6 +13,10 @@ enum class KeyType {
     Right,
     Quit,
     ToggleWrap,
+    Save,
+    History,
+    SaveExternal,
+    Escape,
     Unknown,
 };
 
