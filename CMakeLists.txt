@@ -43,6 +43,8 @@ add_library(bnote_core STATIC
     src/render/renderer.cpp
     src/storage/autosave_policy.cpp
     src/storage/document_file.cpp
+    src/storage/document_name.cpp
+    src/storage/document_store.cpp
     src/terminal/terminal_windows.cpp
     src/text/utf8.cpp
 )
@@ -79,6 +81,8 @@ if(BNOTE_BUILD_TESTS)
         tests/render/renderer_test.cpp
         tests/storage/autosave_policy_test.cpp
         tests/storage/document_file_test.cpp
+        tests/storage/document_name_test.cpp
+        tests/storage/document_store_test.cpp
         tests/text/utf8_test.cpp
     )
     target_link_libraries(bnote_tests PRIVATE bnote_core GTest::gtest_main)
