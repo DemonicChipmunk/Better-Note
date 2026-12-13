@@ -40,3 +40,19 @@ TEST(DocumentStoreTest, ReadFailsForMissingFile) {
     std::string out;
     EXPECT_FALSE(store.read(tempFolder() + "bnote_missing_file.bnote", out));
 }
+
+TEST(DocumentStoreTest, FailedWriteKeepsOldContent) {
+    FileDocumentStore store;
+    std::string path = tempFolder() + "bnote_store_keep.bnote";
+    ASSERT_TRUE(store.write(path, "old"));
+    // Hold the target open exclusively so the replace step must fail.
+    HANDLE h = CreateFileA(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(h, INVALID_HANDLE_VALUE);
+    EXPECT_FALSE(store.write(path, "new"));
+    CloseHandle(h);
+    std::string back;
+    ASSERT_TRUE(store.read(path, back));
+    EXPECT_EQ(back, "old");
+    EXPECT_FALSE(store.exists(path + ".tmp"));
+    DeleteFileA(path.c_str());
+}

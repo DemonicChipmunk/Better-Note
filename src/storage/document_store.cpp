@@ -53,7 +53,9 @@ bool FileDocumentStore::read(const std::string& path, std::string& bytes) const 
 }
 
 bool FileDocumentStore::write(const std::string& path, const std::string& bytes) {
-    HANDLE h = CreateFileW(widen(path).c_str(), GENERIC_WRITE, 0, nullptr,
+    const std::wstring target = widen(path);
+    const std::wstring tmp = target + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr,
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     bool ok = true;
@@ -64,7 +66,10 @@ bool FileDocumentStore::write(const std::string& path, const std::string& bytes)
         if (!WriteFile(h, bytes.data() + off, chunk, &wrote, nullptr) || wrote == 0) { ok = false; break; }
         off += wrote;
     }
+    if (ok && !FlushFileBuffers(h)) ok = false;
     if (!CloseHandle(h)) ok = false;
+    if (ok && !MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) ok = false;
+    if (!ok) DeleteFileW(tmp.c_str());
     return ok;
 }
 

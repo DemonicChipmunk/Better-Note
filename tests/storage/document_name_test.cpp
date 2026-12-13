@@ -28,3 +28,15 @@ TEST(DocumentNameTest, TrimsBeforeChecking) {
     EXPECT_FALSE(validateInternalName("  notes  ").has_value());
     EXPECT_TRUE(validateInternalName(" .. ").has_value());
 }
+
+TEST(DocumentNameTest, RejectsReservedDeviceNames) {
+    for (const char* bad : {"CON", "con", "nul.bnote", "Aux.txt", "PRN", "COM1", "lpt9", "com3.x"}) {
+        EXPECT_TRUE(validateInternalName(bad).has_value()) << bad;
+    }
+    EXPECT_FALSE(validateInternalName("COM0").has_value());
+    EXPECT_FALSE(validateInternalName("console").has_value());
+}
+
+TEST(DocumentNameTest, RejectsTrailingDot) {
+    EXPECT_TRUE(validateInternalName("notes.").has_value());
+}

@@ -26,6 +26,8 @@ public:
 };
 
 // %LOCALAPPDATA%\bnote\documents\<name>.bnote; creates the folder if needed.
+// Neither trims nor validates: the caller must pass a name that
+// validateInternalName accepted (already trimmed).
 std::optional<std::string> internalPathFor(const std::string& name);
 
 }  // namespace bnote
