@@ -11,10 +11,11 @@
 #include "bnote/input/key_event.h"
 #include "bnote/storage/autosave_policy.h"
 #include "bnote/storage/document_store.h"
+#include "bnote/storage/open_targets.h"
 
 namespace bnote {
 
-enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery };
+enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery, Open };
 enum class SaveTarget { Internal, External };
 
 // Text left behind by a session that closed without saving it, found at launch.
@@ -68,6 +69,22 @@ public:
     // Called when the console is closing: writes unsaved changes to a named document.
     // Unnamed documents are left alone (they have no file to write to yet).
     void saveOnClose();
+    // Recent files are kept in this file (one path per line), read now and rewritten on
+    // every save and open.
+    void setRecentsFile(std::string path);
+    const std::vector<std::string>& recents() const { return recents_; }
+
+    // Opens a file: a .bnote file as an internal document, anything else as plain text.
+    // Returns false, with a message, if it could not be read.
+    bool openDocument(const std::string& path);
+    // Shows the files to pick from. Enter opens the highlighted one; Esc keeps a blank document.
+    void offerOpenChoices(std::vector<OpenChoice> choices);
+    void offerRecentFiles();  // the recent files to pick from, or a message if there are none
+    // Sets the status row text.
+    void notify(const std::string& text) { message_ = text; }
+    const std::vector<OpenChoice>& openChoices() const { return choices_; }
+    std::size_t openSelection() const { return choice_; }
+
     // Unsaved text from earlier sessions. Each one is offered in turn: restore it,
     // leave it for the next launch, or delete it.
     void offerRecovery(std::vector<RecoveryItem> items);
@@ -87,6 +104,8 @@ private:
     void handleHistory(const KeyEvent& event);
     void handleExitConfirm(const KeyEvent& event);
     void handleRecovery(const KeyEvent& event);
+    void handleOpen(const KeyEvent& event);
+    void rememberRecent(const std::string& path);
     void showRecovery();  // sets the message for the first item, or leaves recovery
     void restoreRecovery();
     void deleteRecovery();
@@ -126,6 +145,10 @@ private:
     std::string savedText_;     // text as of the last successful save
     std::string recoveryPath_;  // empty when no recovery file is set
     std::vector<RecoveryItem> recovery_;  // pending items, the one offered first
+    std::vector<OpenChoice> choices_;     // files offered by the open picker
+    std::size_t choice_ = 0;              // highlighted entry of the open picker
+    std::string recentsPath_;             // empty when recent files are not kept
+    std::vector<std::string> recents_;    // newest first
     bool quitWarned_ = false;
     bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"
     bool quit_ = false;

@@ -41,4 +41,14 @@ std::optional<std::string> recoveryPathFor(std::int64_t startedAt);
 // Full paths of the recovery files, newest first. Empty if there are none.
 std::vector<std::string> listRecoveryFiles();
 
+// Full paths of the internal documents, sorted by file name.
+std::vector<std::string> listInternalDocuments();
+// Full paths of the files directly inside `dir`, sorted. Empty if none or not a folder.
+std::vector<std::string> listFiles(const std::string& dir);
+bool isDirectory(const std::string& path);
+// `path` as a full path, resolving a relative one against the current folder.
+std::string absolutePath(const std::string& path);
+// %LOCALAPPDATA%\bnote\recent.txt, which holds the recent file list.
+std::optional<std::string> recentFilesPath();
+
 }  // namespace bnote

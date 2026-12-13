@@ -781,3 +781,63 @@ TEST_F(SessionTest, QuitDuringRecoveryKeepsEverythingPending) {
     EXPECT_TRUE(session.quitRequested());
     EXPECT_TRUE(store.exists(kTwoRecoveries[0].path));
 }
+
+TEST_F(SessionTest, OpenDocumentLoadsInternalDocumentWithItsHistory) {
+    const std::string path = pathFor("notes");
+    store.files[path] = bnote::serializeDocument({"now", {{1, "before"}}});
+    ASSERT_TRUE(session.openDocument(path));
+    EXPECT_EQ(editorText(), "now");
+    EXPECT_EQ(session.history().size(), 1u);
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(session.documentName(), "notes.bnote");
+}
+
+TEST_F(SessionTest, OpenedExternalFileIsEditedAndSavedAsPlainText) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    EXPECT_EQ(editorText(), "plain");
+    type("x");
+    press(KeyType::Save);
+    EXPECT_EQ(store.files["C:\\work\\a.txt"], "plainx");
+}
+
+TEST_F(SessionTest, OpeningMissingFileReportsItAndKeepsEditing) {
+    EXPECT_FALSE(session.openDocument("C:\\work\\nope.txt"));
+    EXPECT_EQ(session.message(), "Could not open nope.txt.");
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionTest, OpenPickerOpensTheHighlightedFile) {
+    store.files["C:\\work\\one.txt"] = "one";
+    store.files["C:\\work\\two.txt"] = "two";
+    session.offerOpenChoices({bnote::choiceFor("C:\\work\\one.txt"),
+                              bnote::choiceFor("C:\\work\\two.txt")});
+    EXPECT_EQ(session.mode(), SessionMode::Open);
+    press(KeyType::Down);
+    press(KeyType::Enter);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(editorText(), "two");
+}
+
+TEST_F(SessionTest, EscapeInPickerKeepsABlankDocument) {
+    session.offerOpenChoices({bnote::choiceFor("C:\\work\\one.txt")});
+    press(KeyType::Escape);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(editorText(), "");
+}
+
+TEST_F(SessionTest, RecentFilesListSavesAndOpens) {
+    session.setRecentsFile("C:\\bnote\\recent.txt");
+    saveAs("notes");
+    const std::string internal = pathFor("notes");
+    ASSERT_FALSE(session.recents().empty());
+    EXPECT_EQ(session.recents().front(), internal);
+    EXPECT_NE(store.files["C:\\bnote\\recent.txt"].find(internal), std::string::npos);
+}
+
+TEST_F(SessionTest, NoRecentFilesIsReported) {
+    session.setRecentsFile("C:\\bnote\\recent.txt");
+    session.offerRecentFiles();
+    EXPECT_EQ(session.message(), "No recent files.");
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}

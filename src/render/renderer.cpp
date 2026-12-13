@@ -87,6 +87,25 @@ std::string barRow(const std::string& text, std::size_t screenCols) {
 
 // Version list on the left, changes of the selected version on the right,
 // exactly `height` rows joined by "\r\n" with no trailing break.
+// The open picker: one file per row, with the highlighted file marked. Scrolls to keep it visible.
+std::string renderOpenPicker(const Session& session, std::size_t height, std::size_t cols) {
+    const std::vector<OpenChoice>& choices = session.openChoices();
+    const std::size_t selected = session.openSelection();
+    const std::size_t top = selected >= height ? selected - height + 1 : 0;
+
+    std::string out;
+    for (std::size_t row = 0; row < height; ++row) {
+        if (row > 0) out += "\r\n";
+        const std::size_t pos = top + row;
+        std::string line;
+        if (pos < choices.size()) {
+            line = (pos == selected ? "> " : "  ") + choices[pos].label;
+        }
+        out += padded(line, cols);
+    }
+    return out;
+}
+
 std::string renderHistory(const Session& session, std::size_t height, std::size_t cols) {
     const VersionHistory& history = session.history();
     const std::size_t count = history.size();
@@ -168,6 +187,11 @@ std::string renderSession(const Session& session, ScreenSize screen) {
     const std::string bar = barRow(shortcutBar(session, screen.cols), screen.cols);
 
     std::string frame;
+    if (session.mode() == SessionMode::Open) {
+        frame = "\x1b[?25l\x1b[H" + renderOpenPicker(session, editorRows, screen.cols);
+        frame += "\r\n" + status + "\r\n" + bar + "\x1b[K\x1b[J";
+        return frame;
+    }
     if (session.mode() == SessionMode::History) {
         frame = "\x1b[?25l\x1b[H" + renderHistory(session, editorRows, screen.cols);
         frame += "\r\n" + status + "\r\n" + bar + "\x1b[K\x1b[J";

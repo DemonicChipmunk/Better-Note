@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <vector>
 
+#include "bnote/storage/open_targets.h"
+
 namespace bnote {
 
 namespace {
@@ -27,7 +29,8 @@ std::string narrow(const std::wstring& w) {
     return s;
 }
 
-// %LOCALAPPDATA%\bnote\<leaf>; creates the folders that do not exist yet.
+// %LOCALAPPDATA%\bnote\<leaf>, or %LOCALAPPDATA%\bnote when leaf is null. Creates the
+// folders that do not exist yet.
 std::optional<std::string> storageFolder(const wchar_t* leaf) {
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
     if (n == 0) return std::nullopt;
@@ -38,7 +41,8 @@ std::optional<std::string> storageFolder(const wchar_t* leaf) {
     while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
     if (dir.empty()) return std::nullopt;
 
-    const std::wstring parts[] = {L"\\bnote", std::wstring(L"\\") + leaf};
+    std::vector<std::wstring> parts{L"\\bnote"};
+    if (leaf) parts.push_back(std::wstring(L"\\") + leaf);
     for (const std::wstring& part : parts) {
         dir += part;
         if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return std::nullopt;
@@ -124,6 +128,55 @@ std::vector<std::string> listRecoveryFiles() {
     // The names end in the start time, so reverse order is newest first.
     std::sort(paths.rbegin(), paths.rend());
     return paths;
+}
+
+std::vector<std::string> listFiles(const std::string& dir) {
+    std::vector<std::string> paths;
+    std::string base = dir;
+    while (!base.empty() && (base.back() == '\\' || base.back() == '/')) base.pop_back();
+    WIN32_FIND_DATAW found{};
+    HANDLE h = FindFirstFileW(widen(base + "\\*").c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return paths;
+    do {
+        if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            paths.push_back(base + "\\" + narrow(found.cFileName));
+        }
+    } while (FindNextFileW(h, &found));
+    FindClose(h);
+    std::sort(paths.begin(), paths.end());
+    return paths;
+}
+
+std::vector<std::string> listInternalDocuments() {
+    std::vector<std::string> paths;
+    const std::optional<std::string> folder = storageFolder(L"documents");
+    if (!folder) return paths;
+    for (const std::string& path : listFiles(*folder)) {
+        if (isInternalPath(path)) paths.push_back(path);
+    }
+    return paths;
+}
+
+bool isDirectory(const std::string& path) {
+    const DWORD attributes = GetFileAttributesW(widen(path).c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+std::string absolutePath(const std::string& path) {
+    const std::wstring in = widen(path);
+    const DWORD needed = GetFullPathNameW(in.c_str(), 0, nullptr, nullptr);
+    if (needed == 0) return path;
+    std::wstring out(needed, L'\0');
+    const DWORD got = GetFullPathNameW(in.c_str(), needed, &out[0], nullptr);
+    if (got == 0 || got >= needed) return path;
+    out.resize(got);
+    return narrow(out);
+}
+
+std::optional<std::string> recentFilesPath() {
+    const std::optional<std::string> folder = storageFolder(nullptr);
+    if (!folder) return std::nullopt;
+    return *folder + "\\recent.txt";
 }
 
 }  // namespace bnote

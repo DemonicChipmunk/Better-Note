@@ -1,16 +1,19 @@
 #ifndef BNOTE_CLI_COMMAND_LINE_H
 #define BNOTE_CLI_COMMAND_LINE_H
 
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace bnote {
 
-enum class CommandKind { Run, Help, Version, Error };
+// Run opens the editor; Open opens it on a file (or picks one) given by `target`.
+enum class CommandKind { Run, Help, Version, List, Open, Error };
 
 struct Command {
     CommandKind kind;
-    std::string message; // Set for Error: describes what was wrong.
+    std::string message;                  // Set for Error: describes what was wrong.
+    std::optional<std::string> target = std::nullopt;  // Open: the file name or path given, if any.
 };
 
 // Decides what the program should do from its arguments (excluding the program name).

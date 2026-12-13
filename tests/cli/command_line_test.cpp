@@ -32,3 +32,24 @@ TEST(CommandLineTest, UnknownArgumentIsAnErrorNamingIt) {
     EXPECT_EQ(command.kind, CommandKind::Error);
     EXPECT_NE(command.message.find("--bogus"), std::string::npos);
 }
+
+TEST(CommandLineTest, ListFlagRequestsListing) {
+    EXPECT_EQ(parseCommandLine({"--list"}).kind, CommandKind::List);
+    EXPECT_EQ(parseCommandLine({"--list", "extra"}).kind, CommandKind::Error);
+}
+
+TEST(CommandLineTest, OpenWithoutTargetHasNoTarget) {
+    const auto command = parseCommandLine({"--open"});
+    EXPECT_EQ(command.kind, CommandKind::Open);
+    EXPECT_FALSE(command.target.has_value());
+}
+
+TEST(CommandLineTest, OpenKeepsItsTarget) {
+    const auto command = parseCommandLine({"--open", "C:\\notes.txt"});
+    EXPECT_EQ(command.kind, CommandKind::Open);
+    EXPECT_EQ(command.target, std::optional<std::string>("C:\\notes.txt"));
+}
+
+TEST(CommandLineTest, OpenTakesAtMostOneTarget) {
+    EXPECT_EQ(parseCommandLine({"--open", "a", "b"}).kind, CommandKind::Error);
+}

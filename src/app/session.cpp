@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "bnote/storage/document_file.h"
+#include "bnote/storage/recent_files.h"
 #include "bnote/text/utf8.h"
 
 namespace bnote {
@@ -59,6 +60,7 @@ void Session::handle(const KeyEvent& event) {
     case SessionMode::History:     handleHistory(event); break;
     case SessionMode::ConfirmExit: handleExitConfirm(event); break;
     case SessionMode::Recovery:    handleRecovery(event); break;
+    case SessionMode::Open:        handleOpen(event); break;
     }
     // The quit warning only holds for the key press straight after it.
     if (event.type != KeyType::Quit) quitWarned_ = false;
@@ -96,6 +98,8 @@ std::vector<Shortcut> Session::shortcuts() const {
         return {{"S", "Save and exit"}, {"D", "Discard and exit"}, {"Esc", "Cancel"}};
     case SessionMode::Recovery:
         return {{"R", "Restore now"}, {"L", "Later"}, {"D", "Delete"}};
+    case SessionMode::Open:
+        return {{"Up/Down", "Select file"}, {"Enter", "Open"}, {"Esc", "Cancel"}};
     }
     return {};
 }
@@ -188,6 +192,100 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::Escape:
     case KeyType::Unknown:
         editor_.handle(event);
+        return;
+    }
+}
+
+void Session::setRecentsFile(std::string path) {
+    recentsPath_ = std::move(path);
+    recents_.clear();
+    std::string text;
+    if (store_.read(recentsPath_, text)) recents_ = parseRecentFiles(text);
+}
+
+void Session::rememberRecent(const std::string& path) {
+    if (!touchRecentFile(recents_, path) || recentsPath_.empty()) return;
+    store_.write(recentsPath_, serializeRecentFiles(recents_));
+}
+
+bool Session::openDocument(const std::string& path) {
+    std::string bytes;
+    if (!store_.read(path, bytes)) {
+        message_ = "Could not open " + displayName(path) + ".";
+        return false;
+    }
+    if (isInternalPath(path)) {
+        const std::optional<StoredDocument> doc = parseDocument(bytes);
+        if (!doc) {
+            message_ = "Could not open " + displayName(path) + ": the file is damaged.";
+            return false;
+        }
+        editor_.setText(doc->current);
+        history_ = VersionHistory(doc->versions);
+        internalPath_ = path;
+        externalPath_.clear();
+        savedText_ = doc->current;
+    } else {
+        editor_.setText(bytes);
+        history_ = VersionHistory();
+        internalPath_.clear();
+        externalPath_ = path;
+        savedText_ = bytes;
+    }
+    selection_ = 0;
+    pendingOverwrite_.clear();
+    quitAfterSave_ = false;
+    autosave_.noteSaved();
+    mode_ = SessionMode::Editing;
+    rememberRecent(path);
+    message_ = "Opened " + displayName(path) + ".";
+    return true;
+}
+
+void Session::offerOpenChoices(std::vector<OpenChoice> choices) {
+    if (choices.empty()) {
+        message_ = "Nothing to open.";
+        return;
+    }
+    choices_ = std::move(choices);
+    choice_ = 0;
+    mode_ = SessionMode::Open;
+    message_ = "Choose a file to open.";
+}
+
+void Session::offerRecentFiles() {
+    if (recents_.empty()) {
+        message_ = "No recent files.";
+        return;
+    }
+    std::vector<OpenChoice> choices;
+    for (const std::string& path : recents_) choices.push_back(choiceFor(path));
+    offerOpenChoices(std::move(choices));
+}
+
+void Session::handleOpen(const KeyEvent& event) {
+    switch (event.type) {
+    case KeyType::Up:
+        if (choice_ > 0) --choice_;
+        return;
+    case KeyType::Down:
+        if (choice_ + 1 < choices_.size()) ++choice_;
+        return;
+    case KeyType::Enter: {
+        const std::string path = choices_[choice_].path;
+        choices_.clear();
+        mode_ = SessionMode::Editing;  // on failure the message says why
+        openDocument(path);
+        return;
+    }
+    case KeyType::Escape:
+        choices_.clear();
+        mode_ = SessionMode::Editing;
+        return;
+    case KeyType::Quit:
+        quit_ = true;
+        return;
+    default:
         return;
     }
 }
@@ -442,6 +540,7 @@ bool Session::saveInternal(const std::string& path) {
     history_ = std::move(next);
     savedText_ = text;
     autosave_.noteSaved();
+    rememberRecent(path);
     message_ = "Saved";
     return true;
 }
@@ -454,6 +553,7 @@ bool Session::saveExternal(const std::string& path) {
     }
     // An external copy of an internal document does not make the internal file current.
     if (internalPath_.empty()) savedText_ = text;
+    rememberRecent(path);
     message_ = "Saved";
     return true;
 }

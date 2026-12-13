@@ -1,4 +1,5 @@
 #include <chrono>
+#include <optional>
 #include <cstdint>
 #include <ctime>
 #include <iostream>
@@ -10,6 +11,8 @@
 #include "bnote/cli/command_line.h"
 #include "bnote/app/session.h"
 #include "bnote/storage/document_store.h"
+#include "bnote/storage/open_targets.h"
+#include "bnote/storage/recent_files.h"
 #include "bnote/input/key_decoder.h"
 #include "bnote/render/renderer.h"
 #include "bnote/terminal/terminal.h"
@@ -23,6 +26,9 @@ void printUsage(const std::string& programName) {
               << "Run without options to open the editor.\n"
               << "\n"
               << "Options:\n"
+              << "  --list           List internal documents and recent external files\n"
+              << "  --open [target]  Open a file by name or path, or pick from a folder or the\n"
+              << "                   recent files when no target is given\n"
               << "  -h, --help       Show this help message and exit\n"
               << "  -v, --version    Show version information and exit\n";
 }
@@ -31,7 +37,67 @@ void printVersion() {
     std::cout << "bnote " << bnote::kVersion << '\n';
 }
 
-int runEditor() {
+// Lists the internal documents and the recent external files, then returns.
+int listDocuments() {
+    std::cout << "Internal documents:\n";
+    const std::vector<std::string> internal = bnote::listInternalDocuments();
+    if (internal.empty()) std::cout << "  (none)\n";
+    for (const std::string& path : internal) {
+        std::cout << "  " << bnote::displayName(path) << '\n';
+    }
+
+    std::cout << "External files (recent):\n";
+    bool any = false;
+    bnote::FileDocumentStore store;
+    if (const auto recents = bnote::recentFilesPath()) {
+        std::string text;
+        if (store.read(*recents, text)) {
+            for (const std::string& path : bnote::parseRecentFiles(text)) {
+                if (bnote::isInternalPath(path) || !store.exists(path)) continue;
+                std::cout << "  " << path << '\n';
+                any = true;
+            }
+        }
+    }
+    if (!any) std::cout << "  (none)\n";
+    return 0;
+}
+
+// Opens what --open named: a file, a folder (pick a file in it), or a name that matches
+// internal documents and recent files (pick one if several match). No name lists the recents.
+void openFromCommandLine(bnote::Session& session, bnote::DocumentStore& store,
+                         const std::optional<std::string>& target) {
+    if (!target) {
+        session.offerRecentFiles();
+        return;
+    }
+    const std::string full = bnote::absolutePath(*target);
+    if (store.exists(full)) {
+        session.openDocument(full);
+        return;
+    }
+    if (bnote::isDirectory(full)) {
+        std::vector<bnote::OpenChoice> choices;
+        for (const std::string& path : bnote::listFiles(full)) choices.push_back(bnote::choiceFor(path));
+        if (choices.empty()) {
+            session.notify("No files in " + full + ".");
+        } else {
+            session.offerOpenChoices(std::move(choices));
+        }
+        return;
+    }
+    const std::vector<bnote::OpenChoice> matches =
+        bnote::matchOpenTargets(*target, bnote::listInternalDocuments(), session.recents());
+    if (matches.empty()) {
+        session.notify("No file matches '" + *target + "'.");
+    } else if (matches.size() == 1) {
+        session.openDocument(matches.front().path);
+    } else {
+        session.offerOpenChoices(matches);
+    }
+}
+
+int runEditor(bool opening, const std::optional<std::string>& target) {
     bnote::Terminal terminal;
     bnote::FileDocumentStore store;
     bnote::Session session(
@@ -39,19 +105,25 @@ int runEditor() {
         terminal.currentDirectory());
     session.setClipboardWriter(
         [&terminal](const std::string& text) { return terminal.copyToClipboard(text); });
+    if (const auto recents = bnote::recentFilesPath()) session.setRecentsFile(*recents);
     bnote::KeyDecoder decoder;
     // The main loop and the console close handler (another thread) both use the session.
     std::mutex sessionMutex;
     if (const auto recovery = bnote::recoveryPathFor(static_cast<std::int64_t>(std::time(nullptr)))) {
         session.setRecoveryPath(*recovery);
     }
-    // Unsaved text left by an earlier session is offered before editing starts.
-    std::vector<bnote::RecoveryItem> pending;
-    for (const std::string& path : bnote::listRecoveryFiles()) {
-        std::string text;
-        if (store.read(path, text)) pending.push_back({path, text});
+    if (opening) {
+        // Opening a file skips the recovery prompt; the unsaved text is kept for the next launch.
+        openFromCommandLine(session, store, target);
+    } else {
+        // Unsaved text left by an earlier session is offered before editing starts.
+        std::vector<bnote::RecoveryItem> pending;
+        for (const std::string& path : bnote::listRecoveryFiles()) {
+            std::string text;
+            if (store.read(path, text)) pending.push_back({path, text});
+        }
+        session.offerRecovery(std::move(pending));
     }
-    session.offerRecovery(std::move(pending));
     terminal.setCloseHandler([&] {
         std::lock_guard<std::mutex> lock(sessionMutex);
         session.saveOnClose();
@@ -113,7 +185,11 @@ int main(int argc, char* argv[]) {
     const auto command = bnote::parseCommandLine(args);
     switch (command.kind) {
     case bnote::CommandKind::Run:
-        return runEditor();
+        return runEditor(false, std::nullopt);
+    case bnote::CommandKind::Open:
+        return runEditor(true, command.target);
+    case bnote::CommandKind::List:
+        return listDocuments();
     case bnote::CommandKind::Help:
         printUsage(programName);
         return 0;

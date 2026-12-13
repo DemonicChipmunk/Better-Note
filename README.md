@@ -57,6 +57,17 @@ F12 saves a plain-text copy outside the storage folder. It prompts for a path,
 which defaults to the terminal's working directory. The copy contains only the
 text, with no version history.
 
+## Command line
+
+| Command                 | Action |
+|-------------------------|--------|
+| `bnote`                 | Open an empty editor |
+| `bnote --list`          | List internal documents and recent external files, then exit |
+| `bnote --open`          | Pick a file from the recent files |
+| `bnote --open <target>` | Open a file. `<target>` can be a file path, a folder (pick a file in it), or a name of an internal document or recent file (pick if several match) |
+
+Opening a file skips the recovery prompt for that launch; unsaved text stays for the next launch.
+
 ## Project layout
 
 ```
