@@ -26,6 +26,12 @@ public:
     // Blocks until a byte of input is available. Returns nullopt if input has ended.
     std::optional<char> readByte();
 
+    // True if a key press is waiting, so readByte() would not block.
+    bool keyAvailable() const;
+
+    // Current working directory as UTF-8 with exactly one trailing backslash.
+    std::string currentDirectory() const;
+
     // Size of the visible window, in character cells.
     ScreenSize size() const;
 

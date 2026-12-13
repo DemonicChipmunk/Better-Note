@@ -1,9 +1,14 @@
+#include <chrono>
+#include <cstdint>
+#include <ctime>
 #include <iostream>
+#include <thread>
 #include <string>
 #include <vector>
 
 #include "bnote/cli/command_line.h"
-#include "bnote/editor/editor.h"
+#include "bnote/app/session.h"
+#include "bnote/storage/document_store.h"
 #include "bnote/input/key_decoder.h"
 #include "bnote/render/renderer.h"
 #include "bnote/terminal/terminal.h"
@@ -27,23 +32,43 @@ void printVersion() {
 
 int runEditor() {
     bnote::Terminal terminal;
-    bnote::Editor editor;
+    bnote::FileDocumentStore store;
+    bnote::Session session(
+        store, [] { return static_cast<std::int64_t>(std::time(nullptr)); },
+        terminal.currentDirectory());
     bnote::KeyDecoder decoder;
 
-    editor.setViewSize(terminal.size().rows, terminal.size().cols);
-    terminal.write(bnote::renderFrame(editor.layout(), editor.viewport()));
-    while (editor.running()) {
-        const auto byte = terminal.readByte();
-        if (!byte) {
-            break; // input closed
+    auto redraw = [&] { terminal.write(bnote::renderSession(session, terminal.size())); };
+    redraw();
+
+    while (!session.quitRequested()) {
+        bool handled = false;
+        if (terminal.keyAvailable()) {
+            const auto byte = terminal.readByte();
+            if (!byte) {
+                break; // input closed
+            }
+            for (const auto& event : decoder.feed(*byte)) {
+                session.handle(event);
+                handled = true;
+            }
+        } else {
+            for (const auto& event : decoder.flush()) {
+                session.handle(event);
+                handled = true;
+            }
+            if (!handled) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
         }
-        // Re-read the window size on every key so resizing the console takes effect.
-        const bnote::ScreenSize screen = terminal.size();
-        editor.setViewSize(screen.rows, screen.cols);
-        for (const auto& event : decoder.feed(*byte)) {
-            editor.handle(event);
+        if (session.quitRequested()) {
+            break;
         }
-        terminal.write(bnote::renderFrame(editor.layout(), editor.viewport()));
+        const std::string before = session.message();
+        session.tick();
+        if (handled || session.message() != before) {
+            redraw();
+        }
     }
     return 0;
 }

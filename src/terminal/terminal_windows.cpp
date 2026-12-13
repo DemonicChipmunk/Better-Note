@@ -104,6 +104,29 @@ std::optional<char> Terminal::readByte() {
     }
 }
 
+bool Terminal::keyAvailable() const {
+    return !impl_->pending.empty() || _kbhit() != 0;
+}
+
+std::string Terminal::currentDirectory() const {
+    wchar_t buffer[MAX_PATH * 4];
+    const DWORD length = GetCurrentDirectoryW(static_cast<DWORD>(sizeof(buffer) / sizeof(buffer[0])), buffer);
+    if (length == 0 || length >= sizeof(buffer) / sizeof(buffer[0])) {
+        return "";
+    }
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, buffer, static_cast<int>(length), nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) {
+        return "";
+    }
+    std::string result(static_cast<std::size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, buffer, static_cast<int>(length), &result[0], bytes, nullptr, nullptr);
+    while (!result.empty() && result.back() == '\\') {
+        result.pop_back();
+    }
+    result.push_back('\\');
+    return result;
+}
+
 ScreenSize Terminal::size() const {
     constexpr ScreenSize kFallback{24, 80};
 
