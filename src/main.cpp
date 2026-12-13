@@ -38,10 +38,20 @@ int runEditor() {
         terminal.currentDirectory());
     bnote::KeyDecoder decoder;
 
-    auto redraw = [&] { terminal.write(bnote::renderSession(session, terminal.size())); };
+    bnote::ScreenSize screen = terminal.size();
+    auto redraw = [&] {
+        session.setScreenSize(screen.rows, screen.cols);
+        terminal.write(bnote::renderSession(session, screen));
+    };
     redraw();
 
     while (!session.quitRequested()) {
+        // The editor's view follows the console size, so wrapping and scrolling
+        // match what is on screen.
+        const bnote::ScreenSize current = terminal.size();
+        const bool resized = current.rows != screen.rows || current.cols != screen.cols;
+        screen = current;
+        session.setScreenSize(screen.rows, screen.cols);
         bool handled = false;
         if (terminal.keyAvailable()) {
             const auto byte = terminal.readByte();
@@ -66,7 +76,7 @@ int runEditor() {
         }
         const std::string before = session.message();
         session.tick();
-        if (handled || session.message() != before) {
+        if (handled || resized || session.message() != before) {
             redraw();
         }
     }

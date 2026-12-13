@@ -121,14 +121,16 @@ TEST_F(SessionTest, TypingInPromptBuildsName) {
     EXPECT_EQ(editorText(), "hi");  // prompt keys never reach the editor
 }
 
-TEST_F(SessionTest, EnterInPromptIsIgnored) {
+TEST_F(SessionTest, EnterInPromptConfirmsLikeCtrlS) {
+    const std::string path = pathFor("enternotes");
+    type("hello");
     press(KeyType::Save);
-    type("notes");
+    type("enternotes");
     press(KeyType::Enter);
-    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
-    EXPECT_EQ(session.prompt(), "notes");
-    EXPECT_EQ(store.writes, 0);
-    EXPECT_EQ(editorText(), "");
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(session.message(), "Saved");
+    EXPECT_EQ(store.files.count(path), 1u);
+    EXPECT_EQ(editorText(), "hello");  // Enter never reached the editor
 }
 
 TEST_F(SessionTest, CtrlSInPromptSavesFileAndSetsMessage) {
@@ -467,4 +469,73 @@ TEST_F(SessionTest, CtrlQOnExternalDocumentQuitsOnSecondPressWithoutSaving) {
     EXPECT_TRUE(session.quitRequested());
     EXPECT_EQ(store.writes, writes);
     EXPECT_EQ(store.files["C:\\work\\out.txt"], "a");
+}
+
+TEST_F(SessionTest, SetScreenSizeGivesEditorAllRowsButTheStatusRow) {
+    session.setScreenSize(10, 20);
+    EXPECT_EQ(session.editor().viewport().height(), 9u);
+    EXPECT_EQ(session.editor().viewport().width(), 20u);
+    type(std::string(25, 'x'));
+    const bnote::Layout layout = session.editor().layout();
+    const auto& rows = layout.rows();
+    ASSERT_EQ(rows.size(), 2u);  // wraps at the new width, not the default 80
+    EXPECT_EQ(rows[0].text, std::string(20, 'x'));
+    EXPECT_EQ(rows[1].text, std::string(5, 'x'));
+}
+
+TEST_F(SessionTest, SetScreenSizeWithOneRowKeepsOneEditorRow) {
+    session.setScreenSize(1, 30);
+    EXPECT_EQ(session.editor().viewport().height(), 1u);
+    EXPECT_EQ(session.editor().viewport().width(), 30u);
+}
+
+TEST_F(SessionTest, ExternalSaveRefusesInternalDocumentExtension) {
+    type("text");
+    press(KeyType::SaveExternal);
+    type("journal.BNote");
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(session.message(), "Refusing to overwrite an internal document.");
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionTest, ExternalSaveAsksBeforeOverwritingExistingFile) {
+    const std::string path = "C:\\work\\out.txt";
+    store.files[path] = "old";
+    type("new");
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(session.message(), "File exists. Press Ctrl+S again to overwrite.");
+    EXPECT_EQ(store.files[path], "old");
+    EXPECT_EQ(store.writes, 0);
+
+    press(KeyType::Enter);  // second confirm on the same path writes it
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(session.message(), "Saved");
+    EXPECT_EQ(store.files[path], "new");
+}
+
+TEST_F(SessionTest, TypingOrEscClearsPendingOverwrite) {
+    const std::string path = "C:\\work\\out.txt";
+    store.files[path] = "old";
+    type("new");
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Save);  // warns
+    type("x");
+    press(KeyType::Backspace);  // same path again, but the warning was cleared
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(session.message(), "File exists. Press Ctrl+S again to overwrite.");
+    EXPECT_EQ(store.files[path], "old");
+
+    press(KeyType::Escape);
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Save);  // warns again after Esc
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(store.files[path], "old");
+    EXPECT_EQ(store.writes, 0);
 }

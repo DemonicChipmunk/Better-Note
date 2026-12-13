@@ -280,5 +280,41 @@ TEST_F(RendererSessionTest, HistoryRowShowsVersionTimeInUtc) {
     ASSERT_EQ(timed.mode(), bnote::SessionMode::History);
     timed.editor().setViewSize(9, 80);
     const std::string frame = bnote::renderSession(timed, {10, 80});
-    EXPECT_NE(frame.find("1970-01-01 00:00:00"), std::string::npos);
+    EXPECT_NE(frame.find("1970-01-01 00:00:00 UTC"), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, PromptKeepsErrorMessageVisibleOnBottomRow) {
+    const std::optional<std::string> path = bnote::internalPathFor("notes");
+    ASSERT_TRUE(path.has_value());
+    store.files[*path] = "existing";
+    type("x");
+    press(bnote::KeyType::Save);
+    type("notes");
+    press(bnote::KeyType::Save);
+    ASSERT_EQ(session.mode(), bnote::SessionMode::NamePrompt);
+    ASSERT_FALSE(session.message().empty());
+    const std::string frame = draw(10, 120);
+    const std::string expected =
+        "\x1b[10;1HSave Internally: notes  -  " + session.message();
+    EXPECT_NE(frame.find(expected), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, PromptMessageIsCutToScreenWidth) {
+    const std::optional<std::string> path = bnote::internalPathFor("notes");
+    ASSERT_TRUE(path.has_value());
+    store.files[*path] = "existing";
+    press(bnote::KeyType::Save);
+    type("notes");
+    press(bnote::KeyType::Save);
+    const std::string frame = draw(10, 30);
+    const std::string row = "\x1b[10;1H" + std::string("Save Internally: notes  -  A d") + "\x1b[K";
+    EXPECT_NE(frame.find(row), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, PromptShowsKeyHintWhenItFits) {
+    press(bnote::KeyType::Save);
+    type("abc");
+    EXPECT_NE(draw(10, 80).find("Save Internally: abc  (Enter or Ctrl+S to save, Esc to cancel)"),
+              std::string::npos);
+    EXPECT_EQ(draw(10, 40).find("Enter or Ctrl+S"), std::string::npos);
 }

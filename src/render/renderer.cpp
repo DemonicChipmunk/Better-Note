@@ -48,13 +48,19 @@ std::string formatUtc(std::int64_t unixSeconds) {
     return buffer;
 }
 
-std::string statusText(const Session& session) {
+// The status row text, at most `cols` cells wide. While the name prompt is open it
+// shows the prompt, then any message (errors stay visible), then a key hint if it fits.
+std::string statusText(const Session& session, std::size_t cols) {
     if (session.mode() == SessionMode::NamePrompt) {
         const char* title = session.promptTarget() == SaveTarget::Internal
                                 ? "Save Internally: " : "Save Externally: ";
-        return title + session.prompt();
+        std::string text = title + session.prompt();
+        if (!session.message().empty()) text += "  -  " + session.message();
+        const std::string withHint = text + "  (Enter or Ctrl+S to save, Esc to cancel)";
+        if (displayWidth(withHint, codePointCount(withHint)) <= cols) return withHint;
+        return displaySlice(text, 0, cols);
     }
-    return session.message();
+    return displaySlice(session.message(), 0, cols);
 }
 
 // Version list on the left, changes of the selected version on the right,
@@ -88,7 +94,7 @@ std::string renderHistory(const Session& session, std::size_t height, std::size_
         } else if (pos < count) {
             left = (pos == selectedPos ? "> " : "  ") + std::string("Version ") +
                    std::to_string(count - pos) + "  " +
-                   formatUtc(history.at(count - 1 - pos).unixSeconds);
+                   formatUtc(history.at(count - 1 - pos).unixSeconds) + " UTC";
         }
         out += padded(left, leftWidth);
         out += '|';
@@ -134,7 +140,7 @@ std::string renderFrame(const Layout& layout, const Viewport& viewport) {
 
 std::string renderSession(const Session& session, ScreenSize screen) {
     const std::size_t editorRows = screen.rows > 1 ? screen.rows - 1 : 1;
-    const std::string status = displaySlice(statusText(session), 0, screen.cols);
+    const std::string status = statusText(session, screen.cols);
 
     std::string frame;
     if (session.mode() == SessionMode::History) {

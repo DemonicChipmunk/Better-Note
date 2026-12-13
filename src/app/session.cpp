@@ -1,5 +1,8 @@
 #include "bnote/app/session.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
 #include <optional>
 #include <utility>
 
@@ -22,6 +25,16 @@ std::string trimmed(const std::string& s) {
 }
 
 bool isSeparator(char c) { return c == '\\' || c == '/'; }
+
+// True if `path` ends in ".bnote", ignoring ASCII case.
+bool hasInternalExtension(const std::string& path) {
+    const std::string ext = ".bnote";
+    if (path.size() < ext.size()) return false;
+    return std::equal(ext.begin(), ext.end(), path.end() - static_cast<std::ptrdiff_t>(ext.size()),
+                      [](char e, char c) {
+                          return e == static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                      });
+}
 
 // Removes the last UTF-8 code point.
 void popCodePoint(std::string& s) {
@@ -47,6 +60,10 @@ void Session::handle(const KeyEvent& event) {
     }
     // The quit warning only holds for the key press straight after it.
     if (event.type != KeyType::Quit) quitWarned_ = false;
+}
+
+void Session::setScreenSize(std::size_t rows, std::size_t cols) {
+    editor_.setViewSize(rows > 1 ? rows - 1 : 1, cols);
 }
 
 void Session::tick() {
@@ -114,19 +131,23 @@ void Session::handlePrompt(const KeyEvent& event) {
     switch (event.type) {
     case KeyType::Char:
         prompt_ += encodeUtf8(event.ch);
+        pendingOverwrite_.clear();
         return;
     case KeyType::Backspace:
         popCodePoint(prompt_);
+        pendingOverwrite_.clear();
         return;
     case KeyType::Save:
+    case KeyType::Enter:
         confirmPrompt();
         return;
     case KeyType::Escape:
         prompt_.clear();
+        pendingOverwrite_.clear();
         mode_ = SessionMode::Editing;
         return;
     default:
-        return;  // Enter and everything else is ignored here
+        return;  // everything else is ignored here
     }
 }
 
@@ -183,9 +204,20 @@ void Session::confirmPrompt() {
             message_ = "Type a file name.";
             return;
         }
+        if (hasInternalExtension(prompt_)) {
+            message_ = "Refusing to overwrite an internal document.";
+            return;
+        }
+        // An existing file is only replaced after a second confirm on the same path.
+        if (prompt_ != externalPath_ && prompt_ != pendingOverwrite_ && store_.exists(prompt_)) {
+            pendingOverwrite_ = prompt_;
+            message_ = "File exists. Press Ctrl+S again to overwrite.";
+            return;
+        }
         if (!saveExternal(prompt_)) return;
         externalPath_ = prompt_;
     }
+    pendingOverwrite_.clear();
     prompt_.clear();
     mode_ = SessionMode::Editing;
 }

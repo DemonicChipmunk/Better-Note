@@ -29,6 +29,10 @@ public:
     void handle(const KeyEvent& event);
     void tick();  // runs autosave if due; called by the main loop
 
+    // Tells the session the size of the whole screen. The editor gets every row
+    // but the last, which is the status row (at least one row).
+    void setScreenSize(std::size_t rows, std::size_t cols);
+
     bool quitRequested() const { return quit_; }
     const Editor& editor() const { return editor_; }
     Editor& editor() { return editor_; }
@@ -72,6 +76,7 @@ private:
 
     std::string internalPath_;  // empty until a name is chosen
     std::string externalPath_;  // empty until a file is chosen
+    std::string pendingOverwrite_;  // existing external path awaiting a second confirm
     std::string savedText_;     // text as of the last successful save
     bool quitWarned_ = false;
     bool quit_ = false;
