@@ -2,10 +2,16 @@
 #define BNOTE_TERMINAL_TERMINAL_H
 
 #include <memory>
+#include <cstddef>
 #include <optional>
 #include <string>
 
 namespace bnote {
+
+struct ScreenSize {
+    std::size_t rows;
+    std::size_t cols;
+};
 
 // Owns the console for the lifetime of the object: raw keyboard input,
 // the alternate screen, and output. The previous console state is restored on destruction.
@@ -19,6 +25,9 @@ public:
 
     // Blocks until a byte of input is available. Returns nullopt if input has ended.
     std::optional<char> readByte();
+
+    // Size of the visible window, in character cells.
+    ScreenSize size() const;
 
     void write(const std::string& text);
 

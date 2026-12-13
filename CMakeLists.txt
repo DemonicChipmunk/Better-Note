@@ -35,6 +35,7 @@ add_library(bnote_core STATIC
     src/cli/command_line.cpp
     src/editor/editor.cpp
     src/editor/text_buffer.cpp
+    src/editor/viewport.cpp
     src/input/key_decoder.cpp
     src/render/renderer.cpp
     src/terminal/terminal_windows.cpp
@@ -60,8 +61,10 @@ if(BNOTE_BUILD_TESTS)
 
     add_executable(bnote_tests
         tests/cli/command_line_test.cpp
+        tests/editor/editor_scrolling_test.cpp
         tests/editor/editor_test.cpp
         tests/editor/text_buffer_test.cpp
+        tests/editor/viewport_test.cpp
         tests/input/key_decoder_test.cpp
         tests/render/renderer_test.cpp
     )

@@ -14,6 +14,12 @@ void Editor::handle(const KeyEvent& event) {
     case KeyType::Quit:      running_ = false; break;
     case KeyType::Unknown:   break;
     }
+    viewport_.scrollToCursor(buffer_);
+}
+
+void Editor::setViewHeight(std::size_t rows) {
+    viewport_.setHeight(rows);
+    viewport_.scrollToCursor(buffer_);
 }
 
 } // namespace bnote

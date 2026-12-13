@@ -78,6 +78,22 @@ std::optional<char> Terminal::readByte() {
     }
 }
 
+ScreenSize Terminal::size() const {
+    constexpr ScreenSize kFallback{24, 80};
+
+    CONSOLE_SCREEN_BUFFER_INFO info{};
+    if (impl_->output == nullptr || !GetConsoleScreenBufferInfo(impl_->output, &info)) {
+        return kFallback;
+    }
+    // srWindow is the part of the console buffer currently shown, not the full scrollback.
+    const auto cols = info.srWindow.Right - info.srWindow.Left + 1;
+    const auto rows = info.srWindow.Bottom - info.srWindow.Top + 1;
+    if (rows <= 0 || cols <= 0) {
+        return kFallback;
+    }
+    return {static_cast<std::size_t>(rows), static_cast<std::size_t>(cols)};
+}
+
 void Terminal::write(const std::string& text) {
     std::fwrite(text.data(), 1, text.size(), stdout);
     std::fflush(stdout);
