@@ -1,5 +1,7 @@
 #include "bnote/render/renderer.h"
 
+#include "bnote/text/utf8.h"
+
 namespace bnote {
 
 std::string renderFrame(const TextBuffer& buffer, const Viewport& viewport) {
@@ -20,8 +22,11 @@ std::string renderFrame(const TextBuffer& buffer, const Viewport& viewport) {
     frame += "\x1b[J";
 
     const std::size_t cursorScreenRow = buffer.row() - viewport.top() + 1;
+    // The cursor column is measured in terminal cells, so wide characters move it by two.
+    const std::string& cursorLine = lines[buffer.row()];
+    const std::size_t cursorColumn = displayWidth(cursorLine, buffer.col()) + 1;
     frame += "\x1b[" + std::to_string(cursorScreenRow) + ";" +
-             std::to_string(buffer.col() + 1) + "H";
+             std::to_string(cursorColumn) + "H";
     frame += "\x1b[?25h";
     return frame;
 }

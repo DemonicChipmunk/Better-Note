@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "bnote/editor/editor.h"
+#include "bnote/text/utf8.h"
 
 namespace {
 
@@ -11,13 +12,13 @@ using bnote::Editor;
 using bnote::KeyEvent;
 using bnote::KeyType;
 
-void press(Editor& editor, KeyType type, char ch = '\0') {
+void press(Editor& editor, KeyType type, char32_t ch = U'\0') {
     editor.handle(KeyEvent{type, ch});
 }
 
 void typeText(Editor& editor, const std::string& text) {
-    for (char c : text) {
-        press(editor, KeyType::Char, c);
+    for (char32_t cp : bnote::toCodePoints(text)) {
+        press(editor, KeyType::Char, cp);
     }
 }
 
@@ -91,6 +92,16 @@ TEST(EditorTest, TypingAfterMovingInsertsAtCursor) {
     typeText(editor, "b");
 
     EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"abc"});
+}
+
+TEST(EditorTest, TypedUtf8CharactersAreInsertedAndCursorStepsOverThem) {
+    Editor editor;
+    press(editor, KeyType::Char, U'é');
+    press(editor, KeyType::Char, U'\U0001F600');
+    press(editor, KeyType::Left);
+
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"\xC3\xA9\xF0\x9F\x98\x80"});
+    EXPECT_EQ(editor.buffer().col(), 1u);
 }
 
 TEST(EditorTest, QuitStopsEditor) {

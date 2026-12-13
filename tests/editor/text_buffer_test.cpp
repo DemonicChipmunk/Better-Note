@@ -158,6 +158,65 @@ TEST(TextBufferTest, MoveDownClampsColumnToShorterLine) {
     EXPECT_EQ(buffer.col(), 2u);
 }
 
+TEST(TextBufferTest, MultiByteCharacterOccupiesOneColumn) {
+    TextBuffer buffer;
+    buffer.insert(U'é');
+    buffer.insert(U'中');
+
+    EXPECT_EQ(buffer.lines(), std::vector<std::string>{"\xC3\xA9\xE4\xB8\xAD"});
+    EXPECT_EQ(buffer.col(), 2u);
+}
+
+TEST(TextBufferTest, BackspaceDeletesWholeMultiByteCharacter) {
+    TextBuffer buffer;
+    buffer.insert(U'a');
+    buffer.insert(U'中');
+    buffer.backspace();
+
+    EXPECT_EQ(buffer.lines(), std::vector<std::string>{"a"});
+    EXPECT_EQ(buffer.col(), 1u);
+}
+
+TEST(TextBufferTest, HorizontalMovementStepsOverWholeCharacters) {
+    TextBuffer buffer;
+    buffer.insert(U'a');
+    buffer.insert(U'中');
+    buffer.insert(U'\U0001F600');
+
+    buffer.moveLeft();
+    EXPECT_EQ(buffer.col(), 2u);
+    buffer.moveLeft();
+    EXPECT_EQ(buffer.col(), 1u);
+    buffer.moveRight();
+    EXPECT_EQ(buffer.col(), 2u);
+}
+
+TEST(TextBufferTest, NewlineSplitsAfterMultiByteCharacter) {
+    TextBuffer buffer;
+    buffer.insert(U'é');
+    buffer.insert(U'中');
+    buffer.moveLeft();
+    buffer.newline();
+
+    EXPECT_EQ(buffer.lines(), (std::vector<std::string>{"\xC3\xA9", "\xE4\xB8\xAD"}));
+    EXPECT_EQ(buffer.row(), 1u);
+    EXPECT_EQ(buffer.col(), 0u);
+}
+
+TEST(TextBufferTest, ColumnClampsToCharacterCountOnShorterLine) {
+    TextBuffer buffer;
+    buffer.insert(U'é');
+    buffer.insert(U'a');
+    buffer.newline();
+    buffer.insert(U'中');
+    buffer.insert(U'中');
+    buffer.insert(U'中');
+    buffer.moveUp();
+
+    EXPECT_EQ(buffer.row(), 0u);
+    EXPECT_EQ(buffer.col(), 2u);
+}
+
 TEST(TextBufferTest, MoveUpOnFirstLineAndDownOnLastLineDoNothing) {
     TextBuffer buffer;
     typeText(buffer, "ab");

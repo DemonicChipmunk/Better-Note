@@ -5,6 +5,7 @@
 #include "bnote/editor/text_buffer.h"
 #include "bnote/editor/viewport.h"
 #include "bnote/render/renderer.h"
+#include "bnote/text/utf8.h"
 
 namespace {
 
@@ -13,8 +14,8 @@ using bnote::Viewport;
 using bnote::renderFrame;
 
 void typeText(TextBuffer& buffer, const std::string& text) {
-    for (char c : text) {
-        buffer.insert(c);
+    for (char32_t cp : bnote::toCodePoints(text)) {
+        buffer.insert(cp);
     }
 }
 
@@ -63,6 +64,33 @@ TEST(RendererTest, EmptyBufferPlacesCursorAtTopLeft) {
     const std::string frame = renderFrame(TextBuffer{}, Viewport(24));
 
     EXPECT_NE(frame.find("\x1b[1;1H"), std::string::npos);
+}
+
+TEST(RendererTest, MultiByteTextIsWrittenUnchanged) {
+    TextBuffer buffer;
+    typeText(buffer, "\xC3\xA9\xE4\xB8\xAD");
+
+    const std::string frame = renderFrame(buffer, Viewport(24));
+
+    EXPECT_NE(frame.find("\xC3\xA9\xE4\xB8\xAD\x1b[K"), std::string::npos);
+}
+
+TEST(RendererTest, WideCharacterAdvancesCursorByItsDisplayWidth) {
+    TextBuffer buffer;
+    typeText(buffer, "\xE4\xB8\xAD"); // 中 is two columns wide
+
+    const std::string frame = renderFrame(buffer, Viewport(24));
+
+    EXPECT_NE(frame.find("\x1b[1;3H\x1b[?25h"), std::string::npos);
+}
+
+TEST(RendererTest, CombiningMarkDoesNotAdvanceCursor) {
+    TextBuffer buffer;
+    typeText(buffer, "e\xCC\x81"); // e followed by combining acute accent
+
+    const std::string frame = renderFrame(buffer, Viewport(24));
+
+    EXPECT_NE(frame.find("\x1b[1;2H\x1b[?25h"), std::string::npos);
 }
 
 TEST(RendererTest, OnlyLinesInsideViewportAreDrawn) {

@@ -20,7 +20,7 @@ KeyEvent decodeNormal(char c) {
         return KeyEvent{KeyType::Quit};
     }
     if (c >= ' ' && c <= '~') {
-        return KeyEvent{KeyType::Char, c};
+        return KeyEvent{KeyType::Char, static_cast<char32_t>(c)};
     }
     return KeyEvent{KeyType::Unknown};
 }
@@ -29,14 +29,23 @@ bool isCsiParameterByte(char c) {
     return (c >= '0' && c <= '9') || c == ';';
 }
 
+bool isContinuationByte(unsigned char c) {
+    return (c & 0xC0) == 0x80;
+}
+
 } // namespace
 
 std::vector<KeyEvent> KeyDecoder::feed(char c) {
+    const auto byte = static_cast<unsigned char>(c);
+
     switch (state_) {
     case State::Normal:
         if (c == kEscape) {
             state_ = State::Escape;
             return {};
+        }
+        if (byte >= 0x80) {
+            return startUtf8(byte);
         }
         return {decodeNormal(c)};
 
@@ -66,7 +75,49 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
         case 'D': return {KeyEvent{KeyType::Left}};
         default:  return {KeyEvent{KeyType::Unknown}};
         }
+
+    case State::Utf8:
+        if (isContinuationByte(byte)) {
+            utf8Value_ = (utf8Value_ << 6) | (byte & 0x3F);
+            if (--utf8Remaining_ > 0) {
+                return {};
+            }
+            state_ = State::Normal;
+            if (utf8Value_ < utf8Minimum_ || utf8Value_ > 0x10FFFF ||
+                (utf8Value_ >= 0xD800 && utf8Value_ <= 0xDFFF)) {
+                return {KeyEvent{KeyType::Unknown}}; // overlong, out of range, or a surrogate
+            }
+            return {KeyEvent{KeyType::Char, utf8Value_}};
+        }
+        // The sequence was cut short by a non-continuation byte: report it, then handle that byte.
+        state_ = State::Normal;
+        {
+            std::vector<KeyEvent> events{KeyEvent{KeyType::Unknown}};
+            const auto rest = feed(c);
+            events.insert(events.end(), rest.begin(), rest.end());
+            return events;
+        }
     }
+    return {};
+}
+
+std::vector<KeyEvent> KeyDecoder::startUtf8(unsigned char lead) {
+    if (lead >= 0xC2 && lead <= 0xDF) {
+        utf8Value_ = lead & 0x1F;
+        utf8Remaining_ = 1;
+        utf8Minimum_ = 0x80;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+        utf8Value_ = lead & 0x0F;
+        utf8Remaining_ = 2;
+        utf8Minimum_ = 0x800;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+        utf8Value_ = lead & 0x07;
+        utf8Remaining_ = 3;
+        utf8Minimum_ = 0x10000;
+    } else {
+        return {KeyEvent{KeyType::Unknown}}; // stray continuation byte or invalid lead byte
+    }
+    state_ = State::Utf8;
     return {};
 }
 

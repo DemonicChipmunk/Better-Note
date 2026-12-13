@@ -39,6 +39,7 @@ add_library(bnote_core STATIC
     src/input/key_decoder.cpp
     src/render/renderer.cpp
     src/terminal/terminal_windows.cpp
+    src/text/utf8.cpp
 )
 target_include_directories(bnote_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 bnote_set_warnings(bnote_core)
@@ -67,6 +68,7 @@ if(BNOTE_BUILD_TESTS)
         tests/editor/viewport_test.cpp
         tests/input/key_decoder_test.cpp
         tests/render/renderer_test.cpp
+        tests/text/utf8_test.cpp
     )
     target_link_libraries(bnote_tests PRIVATE bnote_core GTest::gtest_main)
     bnote_set_warnings(bnote_tests)

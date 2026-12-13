@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <deque>
 
+#include "bnote/text/utf8.h"
+
 namespace bnote {
 
 namespace {
@@ -14,7 +16,7 @@ constexpr const char* kEnterAlternateScreen = "\x1b[?1049h";
 constexpr const char* kLeaveAlternateScreen = "\x1b[?1049l\x1b[?25h";
 
 // Maps the second byte of a Windows extended key code to the ANSI sequence used on other platforms.
-const char* arrowSequence(int code) {
+const char* arrowSequence(wint_t code) {
     switch (code) {
     case 'H': return "\x1b[A"; // up
     case 'P': return "\x1b[B"; // down
@@ -24,13 +26,17 @@ const char* arrowSequence(int code) {
     }
 }
 
+bool isHighSurrogate(wint_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; }
+bool isLowSurrogate(wint_t unit) { return unit >= 0xDC00 && unit <= 0xDFFF; }
+
 } // namespace
 
 struct Terminal::Impl {
-    std::deque<char> pending; // bytes produced by translating a key that is not a single byte
+    std::deque<char> pending; // UTF-8 bytes waiting to be returned by readByte()
     HANDLE output = nullptr;
     DWORD originalOutputMode = 0;
     bool outputModeSaved = false;
+    UINT originalOutputCodePage = 0;
 };
 
 Terminal::Terminal() : impl_(std::make_unique<Impl>()) {
@@ -43,11 +49,16 @@ Terminal::Terminal() : impl_(std::make_unique<Impl>()) {
         impl_->outputModeSaved = true;
         SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
+    // Output is UTF-8, so the console must decode it as such.
+    impl_->originalOutputCodePage = GetConsoleOutputCP();
+    SetConsoleOutputCP(CP_UTF8);
+
     write(kEnterAlternateScreen);
 }
 
 Terminal::~Terminal() {
     write(kLeaveAlternateScreen);
+    SetConsoleOutputCP(impl_->originalOutputCodePage);
     if (impl_->outputModeSaved) {
         SetConsoleMode(impl_->output, impl_->originalOutputMode);
     }
@@ -62,11 +73,11 @@ std::optional<char> Terminal::readByte() {
             return c;
         }
 
-        // _getch does not echo and does not wait for Enter.
-        const int key = _getch();
+        // _getwch does not echo, does not wait for Enter, and returns UTF-16 code units.
+        const wint_t key = _getwch();
         if (key == 0 || key == 0xE0) {
-            // Extended key: the next byte identifies it. Unsupported keys are skipped.
-            const char* sequence = arrowSequence(_getch());
+            // Extended key: the next unit identifies it. Unsupported keys are skipped.
+            const char* sequence = arrowSequence(_getwch());
             if (sequence != nullptr) {
                 for (const char* p = sequence; *p != '\0'; ++p) {
                     pending.push_back(*p);
@@ -74,7 +85,21 @@ std::optional<char> Terminal::readByte() {
             }
             continue;
         }
-        return static_cast<char>(key);
+
+        char32_t codePoint = key;
+        if (isHighSurrogate(key)) {
+            // A character outside the Basic Multilingual Plane arrives as two units.
+            const wint_t low = _getwch();
+            codePoint = isLowSurrogate(low)
+                ? 0x10000 + ((key - 0xD800) << 10) + (low - 0xDC00)
+                : 0xFFFD;
+        } else if (isLowSurrogate(key)) {
+            codePoint = 0xFFFD; // lone low surrogate: nothing sensible to show
+        }
+
+        for (char byte : encodeUtf8(codePoint)) {
+            pending.push_back(byte);
+        }
     }
 }
 
@@ -95,8 +120,23 @@ ScreenSize Terminal::size() const {
 }
 
 void Terminal::write(const std::string& text) {
-    std::fwrite(text.data(), 1, text.size(), stdout);
-    std::fflush(stdout);
+    if (impl_->output == nullptr) {
+        std::fwrite(text.data(), 1, text.size(), stdout);
+        std::fflush(stdout);
+        return;
+    }
+
+    // WriteFile sends the bytes unchanged. The C runtime would rewrite "\n" as "\r\n" on top of ours.
+    const char* data = text.data();
+    DWORD remaining = static_cast<DWORD>(text.size());
+    while (remaining > 0) {
+        DWORD written = 0;
+        if (!WriteFile(impl_->output, data, remaining, &written, nullptr) || written == 0) {
+            break;
+        }
+        data += written;
+        remaining -= written;
+    }
 }
 
 } // namespace bnote

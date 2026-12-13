@@ -15,7 +15,9 @@ write, and use the arrow keys to move the cursor.
 | Arrow keys     | Move the cursor                 |
 | Ctrl+Q         | Quit                            |
 
-Only ASCII text is supported for now.
+Text is stored and saved as UTF-8, so accented letters, CJK characters, and
+emoji can be typed. The cursor moves one character at a time, and wide
+characters take two terminal columns. Glyph support depends on the console font.
 
 ## Project layout
 

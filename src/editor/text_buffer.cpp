@@ -2,18 +2,23 @@
 
 #include <algorithm>
 
+#include "bnote/text/utf8.h"
+
 namespace bnote {
 
 TextBuffer::TextBuffer() : lines_{""} {}
 
-void TextBuffer::insert(char c) {
-    lines_[row_].insert(col_, 1, c);
+void TextBuffer::insert(char32_t codePoint) {
+    std::string& line = lines_[row_];
+    line.insert(byteOffset(line, col_), encodeUtf8(codePoint));
     ++col_;
 }
 
 void TextBuffer::newline() {
-    std::string tail = lines_[row_].substr(col_);
-    lines_[row_].erase(col_);
+    std::string& line = lines_[row_];
+    const std::size_t split = byteOffset(line, col_);
+    std::string tail = line.substr(split);
+    line.erase(split);
     lines_.insert(lines_.begin() + static_cast<std::ptrdiff_t>(row_) + 1, tail);
     ++row_;
     col_ = 0;
@@ -21,10 +26,13 @@ void TextBuffer::newline() {
 
 void TextBuffer::backspace() {
     if (col_ > 0) {
-        lines_[row_].erase(col_ - 1, 1);
+        std::string& line = lines_[row_];
+        const std::size_t start = byteOffset(line, col_ - 1);
+        const std::size_t end = byteOffset(line, col_);
+        line.erase(start, end - start);
         --col_;
     } else if (row_ > 0) {
-        col_ = lines_[row_ - 1].size();
+        col_ = codePointCount(lines_[row_ - 1]);
         lines_[row_ - 1] += lines_[row_];
         lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(row_));
         --row_;
@@ -36,12 +44,12 @@ void TextBuffer::moveLeft() {
         --col_;
     } else if (row_ > 0) {
         --row_;
-        col_ = lines_[row_].size();
+        col_ = codePointCount(lines_[row_]);
     }
 }
 
 void TextBuffer::moveRight() {
-    if (col_ < lines_[row_].size()) {
+    if (col_ < codePointCount(lines_[row_])) {
         ++col_;
     } else if (row_ + 1 < lines_.size()) {
         ++row_;
@@ -52,14 +60,14 @@ void TextBuffer::moveRight() {
 void TextBuffer::moveUp() {
     if (row_ > 0) {
         --row_;
-        col_ = std::min(col_, lines_[row_].size());
+        col_ = std::min(col_, codePointCount(lines_[row_]));
     }
 }
 
 void TextBuffer::moveDown() {
     if (row_ + 1 < lines_.size()) {
         ++row_;
-        col_ = std::min(col_, lines_[row_].size());
+        col_ = std::min(col_, codePointCount(lines_[row_]));
     }
 }
 

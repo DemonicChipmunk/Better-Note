@@ -8,7 +8,7 @@ using bnote::Editor;
 using bnote::KeyEvent;
 using bnote::KeyType;
 
-void press(Editor& editor, KeyType type, char ch = '\0') {
+void press(Editor& editor, KeyType type, char32_t ch = U'\0') {
     editor.handle(KeyEvent{type, ch});
 }
 

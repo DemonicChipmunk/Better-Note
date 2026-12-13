@@ -75,6 +75,44 @@ TEST(KeyDecoderTest, UnsupportedControlCharacterIsUnknown) {
     EXPECT_EQ(decodeAll("\x01"), (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}}));
 }
 
+TEST(KeyDecoderTest, TwoByteUtf8BecomesSingleCharEvent) {
+    EXPECT_EQ(decodeAll("\xC3\xA9"), (std::vector<KeyEvent>{{KeyType::Char, U'é'}}));
+}
+
+TEST(KeyDecoderTest, ThreeByteUtf8BecomesSingleCharEvent) {
+    EXPECT_EQ(decodeAll("\xE4\xB8\xAD"), (std::vector<KeyEvent>{{KeyType::Char, U'中'}}));
+}
+
+TEST(KeyDecoderTest, FourByteUtf8BecomesSingleCharEvent) {
+    EXPECT_EQ(decodeAll("\xF0\x9F\x98\x80"),
+              (std::vector<KeyEvent>{{KeyType::Char, U'\U0001F600'}}));
+}
+
+TEST(KeyDecoderTest, Utf8SequenceSplitAcrossFeedsIsDecodedOnceComplete) {
+    KeyDecoder decoder;
+
+    EXPECT_TRUE(decoder.feed('\xE4').empty());
+    EXPECT_TRUE(decoder.feed('\xB8').empty());
+    EXPECT_EQ(decoder.feed('\xAD'), (std::vector<KeyEvent>{{KeyType::Char, U'中'}}));
+}
+
+TEST(KeyDecoderTest, StrayContinuationByteIsUnknown) {
+    EXPECT_EQ(decodeAll("\x80"), (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}}));
+}
+
+TEST(KeyDecoderTest, TruncatedUtf8SequenceIsUnknownThenNextByteIsReprocessed) {
+    EXPECT_EQ(decodeAll("\xE4x"),
+              (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}, {KeyType::Char, 'x'}}));
+}
+
+TEST(KeyDecoderTest, OverlongUtf8EncodingIsUnknown) {
+    EXPECT_EQ(decodeAll("\xE0\x80\x80"), (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}}));
+}
+
+TEST(KeyDecoderTest, EncodedSurrogateIsUnknown) {
+    EXPECT_EQ(decodeAll("\xED\xA0\x80"), (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}}));
+}
+
 TEST(KeyDecoderTest, UnsupportedCsiSequenceIsUnknownAndDecoderResets) {
     EXPECT_EQ(decodeAll("\x1b[3~x"),
               (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}, {KeyType::Char, 'x'}}));

@@ -15,10 +15,10 @@ enum class KeyType {
     Unknown,
 };
 
-// A single logical key press. `ch` is only meaningful when type is Char.
+// A single logical key press. `ch` is the Unicode code point, and is only meaningful when type is Char.
 struct KeyEvent {
     KeyType type;
-    char ch = '\0';
+    char32_t ch = U'\0';
 
     bool operator==(const KeyEvent& other) const {
         return type == other.type && ch == other.ch;

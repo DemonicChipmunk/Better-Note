@@ -7,13 +7,13 @@
 
 namespace bnote {
 
-// The document being edited: a list of lines plus a cursor.
-// The cursor is always inside the document. Columns are byte offsets.
+// The document being edited: a list of UTF-8 lines plus a cursor.
+// The cursor is always inside the document. Columns count characters (code points), not bytes.
 class TextBuffer {
 public:
     TextBuffer();
 
-    void insert(char c);
+    void insert(char32_t codePoint);
     void newline();
     void backspace();
 
