@@ -2,12 +2,19 @@
 #include <string>
 #include <vector>
 
+#include "bnote/cli/command_line.h"
+#include "bnote/editor/editor.h"
+#include "bnote/input/key_decoder.h"
+#include "bnote/render/renderer.h"
+#include "bnote/terminal/terminal.h"
 #include "bnote/version.h"
 
 namespace {
 
 void printUsage(const std::string& programName) {
     std::cout << "Usage: " << programName << " [options]\n"
+              << "\n"
+              << "Run without options to open the editor.\n"
               << "\n"
               << "Options:\n"
               << "  -h, --help       Show this help message and exit\n"
@@ -18,29 +25,45 @@ void printVersion() {
     std::cout << "bnote " << bnote::kVersion << '\n';
 }
 
+int runEditor() {
+    bnote::Terminal terminal;
+    bnote::Editor editor;
+    bnote::KeyDecoder decoder;
+
+    terminal.write(bnote::renderFrame(editor.buffer()));
+    while (editor.running()) {
+        const auto byte = terminal.readByte();
+        if (!byte) {
+            break; // input closed
+        }
+        for (const auto& event : decoder.feed(*byte)) {
+            editor.handle(event);
+        }
+        terminal.write(bnote::renderFrame(editor.buffer()));
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
     const std::string programName = (argc > 0 && argv[0]) ? argv[0] : "bnote";
     const std::vector<std::string> args(argv + 1, argv + argc);
 
-    if (args.empty()) {
+    const auto command = bnote::parseCommandLine(args);
+    switch (command.kind) {
+    case bnote::CommandKind::Run:
+        return runEditor();
+    case bnote::CommandKind::Help:
         printUsage(programName);
         return 0;
+    case bnote::CommandKind::Version:
+        printVersion();
+        return 0;
+    case bnote::CommandKind::Error:
+        std::cerr << "bnote: " << command.message << '\n';
+        printUsage(programName);
+        return 1;
     }
-
-    for (const auto& arg : args) {
-        if (arg == "-h" || arg == "--help") {
-            printUsage(programName);
-            return 0;
-        }
-        if (arg == "-v" || arg == "--version") {
-            printVersion();
-            return 0;
-        }
-    }
-
-    std::cerr << "bnote: unknown argument '" << args.front() << "'\n";
-    printUsage(programName);
     return 1;
 }

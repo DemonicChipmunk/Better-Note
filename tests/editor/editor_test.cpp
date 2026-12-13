@@ -1,0 +1,110 @@
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "bnote/editor/editor.h"
+
+namespace {
+
+using bnote::Editor;
+using bnote::KeyEvent;
+using bnote::KeyType;
+
+void press(Editor& editor, KeyType type, char ch = '\0') {
+    editor.handle(KeyEvent{type, ch});
+}
+
+void typeText(Editor& editor, const std::string& text) {
+    for (char c : text) {
+        press(editor, KeyType::Char, c);
+    }
+}
+
+} // namespace
+
+TEST(EditorTest, StartsRunningWithEmptyBuffer) {
+    Editor editor;
+
+    EXPECT_TRUE(editor.running());
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{""});
+}
+
+TEST(EditorTest, TypedCharactersAppearInBuffer) {
+    Editor editor;
+    typeText(editor, "hello");
+
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"hello"});
+    EXPECT_EQ(editor.buffer().col(), 5u);
+}
+
+TEST(EditorTest, EnterStartsNewLine) {
+    Editor editor;
+    typeText(editor, "ab");
+    press(editor, KeyType::Enter);
+    typeText(editor, "cd");
+
+    EXPECT_EQ(editor.buffer().lines(), (std::vector<std::string>{"ab", "cd"}));
+}
+
+TEST(EditorTest, BackspaceDeletesPreviousCharacter) {
+    Editor editor;
+    typeText(editor, "abc");
+    press(editor, KeyType::Backspace);
+
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"ab"});
+}
+
+TEST(EditorTest, ArrowKeysMoveCursorWithoutChangingText) {
+    Editor editor;
+    typeText(editor, "abc");
+    press(editor, KeyType::Left);
+    EXPECT_EQ(editor.buffer().col(), 2u);
+
+    press(editor, KeyType::Left);
+    press(editor, KeyType::Left);
+    EXPECT_EQ(editor.buffer().col(), 0u);
+
+    press(editor, KeyType::Right);
+    EXPECT_EQ(editor.buffer().col(), 1u);
+
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"abc"});
+}
+
+TEST(EditorTest, UpAndDownArrowsMoveBetweenLines) {
+    Editor editor;
+    typeText(editor, "one");
+    press(editor, KeyType::Enter);
+    typeText(editor, "two");
+
+    press(editor, KeyType::Up);
+    EXPECT_EQ(editor.buffer().row(), 0u);
+
+    press(editor, KeyType::Down);
+    EXPECT_EQ(editor.buffer().row(), 1u);
+}
+
+TEST(EditorTest, TypingAfterMovingInsertsAtCursor) {
+    Editor editor;
+    typeText(editor, "ac");
+    press(editor, KeyType::Left);
+    typeText(editor, "b");
+
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"abc"});
+}
+
+TEST(EditorTest, QuitStopsEditor) {
+    Editor editor;
+    press(editor, KeyType::Quit);
+
+    EXPECT_FALSE(editor.running());
+}
+
+TEST(EditorTest, UnknownKeysAreIgnored) {
+    Editor editor;
+    typeText(editor, "a");
+    press(editor, KeyType::Unknown);
+
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"a"});
+    EXPECT_TRUE(editor.running());
+}

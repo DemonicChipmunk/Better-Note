@@ -14,17 +14,58 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-add_executable(bnote
-    src/main.cpp
-)
+option(BNOTE_BUILD_TESTS "Build the unit tests" ON)
 
-target_include_directories(bnote
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
+function(bnote_set_warnings target)
+    target_compile_options(${target}
+        PRIVATE
+            $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
+            $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
+    )
+endfunction()
 
-target_compile_options(bnote
-    PRIVATE
-        $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
-        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
+# Terminal handling is currently Windows-only. Other platforms need their own
+# implementation of bnote::Terminal before they can be supported.
+if(NOT WIN32)
+    message(FATAL_ERROR "bnote currently supports Windows only.")
+endif()
+
+# All application logic lives in a library so the tests can link against it.
+add_library(bnote_core STATIC
+    src/cli/command_line.cpp
+    src/editor/editor.cpp
+    src/editor/text_buffer.cpp
+    src/input/key_decoder.cpp
+    src/render/renderer.cpp
+    src/terminal/terminal_windows.cpp
 )
+target_include_directories(bnote_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+bnote_set_warnings(bnote_core)
+
+add_executable(bnote src/main.cpp)
+target_link_libraries(bnote PRIVATE bnote_core)
+bnote_set_warnings(bnote)
+
+if(BNOTE_BUILD_TESTS)
+    include(FetchContent)
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.zip
+    )
+    FetchContent_MakeAvailable(googletest)
+
+    enable_testing()
+    include(GoogleTest)
+
+    add_executable(bnote_tests
+        tests/cli/command_line_test.cpp
+        tests/editor/editor_test.cpp
+        tests/editor/text_buffer_test.cpp
+        tests/input/key_decoder_test.cpp
+        tests/render/renderer_test.cpp
+    )
+    target_link_libraries(bnote_tests PRIVATE bnote_core GTest::gtest_main)
+    bnote_set_warnings(bnote_tests)
+    gtest_discover_tests(bnote_tests)
+endif()
