@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -29,5 +30,9 @@ public:
 // Neither trims nor validates: the caller must pass a name that
 // validateInternalName accepted (already trimmed).
 std::optional<std::string> internalPathFor(const std::string& name);
+
+// %LOCALAPPDATA%\bnote\recovery\unsaved-<startedAt>.txt, for unnamed text left when
+// the console closes. Creates the folder if needed.
+std::optional<std::string> recoveryPathFor(std::int64_t startedAt);
 
 }  // namespace bnote

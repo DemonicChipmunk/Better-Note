@@ -700,7 +700,15 @@ TEST_F(SessionTest, CloseWithoutChangesWritesNothing) {
     EXPECT_EQ(store.writes, writes);
 }
 
-TEST_F(SessionTest, CloseLeavesUnnamedDocumentAlone) {
+TEST_F(SessionTest, CloseWritesUnnamedDraftToRecoveryFile) {
+    session.setRecoveryPath("C:\\recovery\\unsaved.txt");
+    type("draft");
+    session.saveOnClose();
+    EXPECT_EQ(store.files["C:\\recovery\\unsaved.txt"], "draft");
+    EXPECT_EQ(store.writes, 1);
+}
+
+TEST_F(SessionTest, CloseWithoutRecoveryFileLeavesUnnamedDraftAlone) {
     type("draft");
     session.saveOnClose();
     EXPECT_EQ(store.writes, 0);

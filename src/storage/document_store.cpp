@@ -27,6 +27,25 @@ std::string narrow(const std::wstring& w) {
     return s;
 }
 
+// %LOCALAPPDATA%\bnote\<leaf>; creates the folders that do not exist yet.
+std::optional<std::string> storageFolder(const wchar_t* leaf) {
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
+    if (n == 0) return std::nullopt;
+    std::vector<wchar_t> buf(n);
+    DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", buf.data(), n);
+    if (got == 0 || got >= n) return std::nullopt;
+    std::wstring dir(buf.data(), got);
+    while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
+    if (dir.empty()) return std::nullopt;
+
+    const std::wstring parts[] = {L"\\bnote", std::wstring(L"\\") + leaf};
+    for (const std::wstring& part : parts) {
+        dir += part;
+        if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return std::nullopt;
+    }
+    return narrow(dir);
+}
+
 }  // namespace
 
 bool FileDocumentStore::exists(const std::string& path) const {
@@ -74,21 +93,15 @@ bool FileDocumentStore::write(const std::string& path, const std::string& bytes)
 }
 
 std::optional<std::string> internalPathFor(const std::string& name) {
-    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0);
-    if (n == 0) return std::nullopt;
-    std::vector<wchar_t> buf(n);
-    DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", buf.data(), n);
-    if (got == 0 || got >= n) return std::nullopt;
-    std::wstring dir(buf.data(), got);
-    while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
-    if (dir.empty()) return std::nullopt;
+    const std::optional<std::string> folder = storageFolder(L"documents");
+    if (!folder) return std::nullopt;
+    return *folder + "\\" + name + ".bnote";
+}
 
-    dir += L"\\bnote";
-    if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return std::nullopt;
-    dir += L"\\documents";
-    if (!CreateDirectoryW(dir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return std::nullopt;
-
-    return narrow(dir) + "\\" + name + ".bnote";
+std::optional<std::string> recoveryPathFor(std::int64_t startedAt) {
+    const std::optional<std::string> folder = storageFolder(L"recovery");
+    if (!folder) return std::nullopt;
+    return *folder + "\\unsaved-" + std::to_string(startedAt) + ".txt";
 }
 
 }  // namespace bnote

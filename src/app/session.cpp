@@ -106,9 +106,16 @@ std::string Session::documentName() const {
 
 bool Session::hasUnsavedChanges() const { return dirty(); }
 
+void Session::setRecoveryPath(std::string path) { recoveryPath_ = std::move(path); }
+
 void Session::saveOnClose() {
     if (!dirty()) return;
-    if (!internalPath_.empty() || !externalPath_.empty()) save();
+    if (!internalPath_.empty() || !externalPath_.empty()) {
+        save();
+        return;
+    }
+    // Nothing to name the document by yet, so keep the text in the recovery file.
+    if (!recoveryPath_.empty()) store_.write(recoveryPath_, editor_.text());
 }
 
 void Session::tick() {

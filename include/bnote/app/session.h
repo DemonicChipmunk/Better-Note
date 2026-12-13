@@ -62,6 +62,8 @@ public:
     // Called when the console is closing: writes unsaved changes to a named document.
     // Unnamed documents are left alone (they have no file to write to yet).
     void saveOnClose();
+    // Where unnamed text goes when the console closes. Without one, it is not saved.
+    void setRecoveryPath(std::string path);
 
     // The keys that work right now, in the order they should be shown.
     std::vector<Shortcut> shortcuts() const;
@@ -107,6 +109,7 @@ private:
     std::string externalPath_;  // empty until a file is chosen
     std::string pendingOverwrite_;  // existing external path awaiting a second confirm
     std::string savedText_;     // text as of the last successful save
+    std::string recoveryPath_;  // empty when no recovery file is set
     bool quitWarned_ = false;
     bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"
     bool quit_ = false;

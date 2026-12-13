@@ -42,6 +42,9 @@ int runEditor() {
     bnote::KeyDecoder decoder;
     // The main loop and the console close handler (another thread) both use the session.
     std::mutex sessionMutex;
+    if (const auto recovery = bnote::recoveryPathFor(static_cast<std::int64_t>(std::time(nullptr)))) {
+        session.setRecoveryPath(*recovery);
+    }
     terminal.setCloseHandler([&] {
         std::lock_guard<std::mutex> lock(sessionMutex);
         session.saveOnClose();
