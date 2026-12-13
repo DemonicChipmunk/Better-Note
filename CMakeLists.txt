@@ -38,6 +38,7 @@ add_library(bnote_core STATIC
     src/editor/text_buffer.cpp
     src/editor/viewport.cpp
     src/history/line_diff.cpp
+    src/history/version_history.cpp
     src/input/key_decoder.cpp
     src/render/renderer.cpp
     src/storage/document_file.cpp
@@ -72,6 +73,7 @@ if(BNOTE_BUILD_TESTS)
         tests/editor/text_buffer_test.cpp
         tests/editor/viewport_test.cpp
         tests/history/line_diff_test.cpp
+        tests/history/version_history_test.cpp
         tests/input/key_decoder_test.cpp
         tests/render/renderer_test.cpp
         tests/storage/document_file_test.cpp
