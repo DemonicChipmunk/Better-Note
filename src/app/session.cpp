@@ -191,21 +191,19 @@ void Session::confirmPrompt() {
 }
 
 void Session::quit() {
-    if (!dirty() || quitWarned_) {
+    if (!dirty()) {
         quit_ = true;
         return;
     }
-    // A named internal document is saved rather than lost.
-    if (!internalPath_.empty()) {
-        if (saveInternal(internalPath_)) {
-            quit_ = true;
-            return;
-        }
-        message_ += " Press Ctrl+Q again to quit.";
-    } else {
+    if (!quitWarned_) {
         message_ = kQuitWarning;
+        quitWarned_ = true;
+        return;
     }
-    quitWarned_ = true;
+    // Second press: a named internal document is saved rather than lost. If that
+    // save fails, keep running and show the error.
+    if (!internalPath_.empty() && !saveInternal(internalPath_)) return;
+    quit_ = true;
 }
 
 bool Session::dirty() const { return editor_.text() != savedText_; }

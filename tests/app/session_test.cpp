@@ -427,12 +427,44 @@ TEST_F(SessionTest, CtrlQOnCleanDocumentQuits) {
     EXPECT_TRUE(session.quitRequested());
 }
 
-TEST_F(SessionTest, CtrlQOnInternalDocumentSavesThenQuits) {
+TEST_F(SessionTest, CtrlQOnInternalDocumentWarnsThenSavesAndQuits) {
     type("a");
     saveAs("notes");
+    const int writes = store.writes;
     type("b");
+    press(KeyType::Quit);
+    EXPECT_FALSE(session.quitRequested());
+    EXPECT_EQ(session.message(), "Unsaved changes. Press Ctrl+Q again to quit.");
+    EXPECT_EQ(store.writes, writes);  // the first press neither saves nor quits
     press(KeyType::Quit);
     EXPECT_TRUE(session.quitRequested());
     EXPECT_EQ(session.history().size(), 2u);
     EXPECT_EQ(session.history().at(1).text, "ab");
+}
+
+TEST_F(SessionTest, CtrlQSaveFailureOnSecondPressKeepsRunning) {
+    type("a");
+    saveAs("notes");
+    type("b");
+    store.failWrites = true;
+    press(KeyType::Quit);
+    press(KeyType::Quit);
+    EXPECT_FALSE(session.quitRequested());
+    EXPECT_NE(session.message().find("Could not save"), std::string::npos);
+    EXPECT_EQ(session.history().size(), 1u);
+}
+
+TEST_F(SessionTest, CtrlQOnExternalDocumentQuitsOnSecondPressWithoutSaving) {
+    type("a");
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Save);
+    type("b");
+    const int writes = store.writes;
+    press(KeyType::Quit);
+    EXPECT_FALSE(session.quitRequested());
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(store.writes, writes);
+    EXPECT_EQ(store.files["C:\\work\\out.txt"], "a");
 }
