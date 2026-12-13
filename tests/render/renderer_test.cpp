@@ -158,6 +158,9 @@ public:
         bytes = it->second;
         return true;
     }
+    bool remove(const std::string& path) override {
+        return files.erase(path) > 0;
+    }
     bool write(const std::string& path, const std::string& bytes) override {
         files[path] = bytes;
         return true;

@@ -71,6 +71,10 @@ bool FileDocumentStore::read(const std::string& path, std::string& bytes) const 
     return ok;
 }
 
+bool FileDocumentStore::remove(const std::string& path) {
+    return DeleteFileW(widen(path).c_str()) != 0;
+}
+
 bool FileDocumentStore::write(const std::string& path, const std::string& bytes) {
     const std::wstring target = widen(path);
     const std::wstring tmp = target + L".tmp";
@@ -102,6 +106,24 @@ std::optional<std::string> recoveryPathFor(std::int64_t startedAt) {
     const std::optional<std::string> folder = storageFolder(L"recovery");
     if (!folder) return std::nullopt;
     return *folder + "\\unsaved-" + std::to_string(startedAt) + ".txt";
+}
+
+std::vector<std::string> listRecoveryFiles() {
+    std::vector<std::string> paths;
+    const std::optional<std::string> folder = storageFolder(L"recovery");
+    if (!folder) return paths;
+    WIN32_FIND_DATAW found{};
+    HANDLE h = FindFirstFileW(widen(*folder + "\\unsaved-*.txt").c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return paths;
+    do {
+        if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            paths.push_back(*folder + "\\" + narrow(found.cFileName));
+        }
+    } while (FindNextFileW(h, &found));
+    FindClose(h);
+    // The names end in the start time, so reverse order is newest first.
+    std::sort(paths.rbegin(), paths.rend());
+    return paths;
 }
 
 }  // namespace bnote

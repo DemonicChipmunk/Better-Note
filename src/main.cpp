@@ -45,6 +45,13 @@ int runEditor() {
     if (const auto recovery = bnote::recoveryPathFor(static_cast<std::int64_t>(std::time(nullptr)))) {
         session.setRecoveryPath(*recovery);
     }
+    // Unsaved text left by an earlier session is offered before editing starts.
+    std::vector<bnote::RecoveryItem> pending;
+    for (const std::string& path : bnote::listRecoveryFiles()) {
+        std::string text;
+        if (store.read(path, text)) pending.push_back({path, text});
+    }
+    session.offerRecovery(std::move(pending));
     terminal.setCloseHandler([&] {
         std::lock_guard<std::mutex> lock(sessionMutex);
         session.saveOnClose();

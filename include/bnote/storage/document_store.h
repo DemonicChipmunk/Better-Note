@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace bnote {
 
@@ -16,6 +17,7 @@ public:
     virtual bool exists(const std::string& path) const = 0;
     virtual bool read(const std::string& path, std::string& bytes) const = 0;
     virtual bool write(const std::string& path, const std::string& bytes) = 0;  // false on failure
+    virtual bool remove(const std::string& path) = 0;  // false on failure
 };
 
 // Real implementation (Windows file API).
@@ -24,6 +26,7 @@ public:
     bool exists(const std::string& path) const override;
     bool read(const std::string& path, std::string& bytes) const override;
     bool write(const std::string& path, const std::string& bytes) override;
+    bool remove(const std::string& path) override;
 };
 
 // %LOCALAPPDATA%\bnote\documents\<name>.bnote; creates the folder if needed.
@@ -34,5 +37,8 @@ std::optional<std::string> internalPathFor(const std::string& name);
 // %LOCALAPPDATA%\bnote\recovery\unsaved-<startedAt>.txt, for unnamed text left when
 // the console closes. Creates the folder if needed.
 std::optional<std::string> recoveryPathFor(std::int64_t startedAt);
+
+// Full paths of the recovery files, newest first. Empty if there are none.
+std::vector<std::string> listRecoveryFiles();
 
 }  // namespace bnote

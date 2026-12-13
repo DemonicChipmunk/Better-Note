@@ -58,6 +58,7 @@ void Session::handle(const KeyEvent& event) {
     case SessionMode::NamePrompt:  handlePrompt(event); break;
     case SessionMode::History:     handleHistory(event); break;
     case SessionMode::ConfirmExit: handleExitConfirm(event); break;
+    case SessionMode::Recovery:    handleRecovery(event); break;
     }
     // The quit warning only holds for the key press straight after it.
     if (event.type != KeyType::Quit) quitWarned_ = false;
@@ -93,6 +94,8 @@ std::vector<Shortcut> Session::shortcuts() const {
         return {{"Up/Down", "Select version"}, {"r", "Revert"}, {"Esc", "Close history"}};
     case SessionMode::ConfirmExit:
         return {{"S", "Save and exit"}, {"D", "Discard and exit"}, {"Esc", "Cancel"}};
+    case SessionMode::Recovery:
+        return {{"R", "Restore now"}, {"L", "Later"}, {"D", "Delete"}};
     }
     return {};
 }
@@ -187,6 +190,66 @@ void Session::handleEditing(const KeyEvent& event) {
         editor_.handle(event);
         return;
     }
+}
+
+void Session::offerRecovery(std::vector<RecoveryItem> items) {
+    recovery_ = std::move(items);
+    showRecovery();
+}
+
+void Session::showRecovery() {
+    if (recovery_.empty()) {
+        mode_ = SessionMode::Editing;
+        return;
+    }
+    mode_ = SessionMode::Recovery;
+    message_ = "Unsaved text from an earlier session (" + std::to_string(recovery_.size()) +
+               (recovery_.size() == 1 ? " item left)." : " items left).");
+}
+
+void Session::handleRecovery(const KeyEvent& event) {
+    if (event.type == KeyType::Quit) {
+        quit_ = true;  // everything not yet decided stays for the next launch
+        return;
+    }
+    if (event.type == KeyType::Escape) {
+        skipRecovery();
+        return;
+    }
+    if (event.type != KeyType::Char) return;
+    switch (event.ch) {
+    case U'r':
+    case U'R': restoreRecovery(); break;
+    case U'l':
+    case U'L': skipRecovery(); break;
+    case U'd':
+    case U'D': deleteRecovery(); break;
+    default: break;
+    }
+}
+
+void Session::restoreRecovery() {
+    // Once restored the text is in the editor, so the file is removed. Anything else
+    // still pending stays for the next launch: the editor holds one document.
+    const RecoveryItem item = recovery_.front();
+    recovery_.clear();
+    editor_.setText(item.text);
+    mode_ = SessionMode::Editing;
+    message_ = store_.remove(item.path) ? "Restored unsaved text."
+                                        : "Restored, but the recovery file could not be deleted.";
+}
+
+void Session::deleteRecovery() {
+    const RecoveryItem item = recovery_.front();
+    recovery_.erase(recovery_.begin());
+    const bool removed = store_.remove(item.path);
+    showRecovery();
+    if (!removed) message_ = "Could not delete the recovery file.";
+}
+
+void Session::skipRecovery() {
+    recovery_.erase(recovery_.begin());
+    showRecovery();
 }
 
 void Session::handleExitConfirm(const KeyEvent& event) {

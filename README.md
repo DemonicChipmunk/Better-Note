@@ -49,6 +49,10 @@ Closing the console window saves a named document's unsaved changes. Text in a
 document that has no name yet is written to
 `%LOCALAPPDATA%\bnote\recovery\unsaved-<time>.txt` instead, so it is not lost.
 
+When bnote starts and finds unsaved text from an earlier session, it offers each
+one in turn: `R` restores it into the editor, `L` leaves it for the next launch,
+and `D` deletes it.
+
 F12 saves a plain-text copy outside the storage folder. It prompts for a path,
 which defaults to the terminal's working directory. The copy contains only the
 text, with no version history.

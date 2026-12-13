@@ -33,6 +33,9 @@ public:
         bytes = it->second;
         return true;
     }
+    bool remove(const std::string& path) override {
+        return files.erase(path) > 0;
+    }
     bool write(const std::string& path, const std::string& bytes) override {
         ++writes;
         if (failWrites) return false;
@@ -713,4 +716,68 @@ TEST_F(SessionTest, CloseWithoutRecoveryFileLeavesUnnamedDraftAlone) {
     session.saveOnClose();
     EXPECT_EQ(store.writes, 0);
     EXPECT_TRUE(session.hasUnsavedChanges());
+}
+
+namespace {
+const std::vector<bnote::RecoveryItem> kTwoRecoveries{
+    {"C:\\rec\\unsaved-2.txt", "second"},
+    {"C:\\rec\\unsaved-1.txt", "first"},
+};
+}  // namespace
+
+TEST_F(SessionTest, RecoveryIsOfferedBeforeEditing) {
+    store.files[kTwoRecoveries[0].path] = "second";
+    session.offerRecovery(kTwoRecoveries);
+    EXPECT_EQ(session.mode(), SessionMode::Recovery);
+    EXPECT_EQ(session.shortcuts()[0].keys, "R");
+}
+
+TEST_F(SessionTest, NoRecoveryMeansEditingStraightAway) {
+    session.offerRecovery({});
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionTest, RestoreNowLoadsTextDeletesFileAndLeavesTheRest) {
+    store.files[kTwoRecoveries[0].path] = "second";
+    store.files[kTwoRecoveries[1].path] = "first";
+    session.offerRecovery(kTwoRecoveries);
+    press(KeyType::Char, U'r');
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(editorText(), "second");
+    EXPECT_TRUE(session.hasUnsavedChanges());
+    EXPECT_FALSE(store.exists(kTwoRecoveries[0].path));
+    EXPECT_TRUE(store.exists(kTwoRecoveries[1].path));
+}
+
+TEST_F(SessionTest, LaterKeepsTheFileAndOffersTheNextOne) {
+    store.files[kTwoRecoveries[0].path] = "second";
+    store.files[kTwoRecoveries[1].path] = "first";
+    session.offerRecovery(kTwoRecoveries);
+    press(KeyType::Char, U'L');
+    EXPECT_EQ(session.mode(), SessionMode::Recovery);
+    EXPECT_TRUE(store.exists(kTwoRecoveries[0].path));
+    press(KeyType::Escape);  // Esc also means later
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(editorText(), "");
+    EXPECT_TRUE(store.exists(kTwoRecoveries[1].path));
+}
+
+TEST_F(SessionTest, DeleteRemovesTheFileAndOffersTheNextOne) {
+    store.files[kTwoRecoveries[0].path] = "second";
+    store.files[kTwoRecoveries[1].path] = "first";
+    session.offerRecovery(kTwoRecoveries);
+    press(KeyType::Char, U'd');
+    EXPECT_FALSE(store.exists(kTwoRecoveries[0].path));
+    EXPECT_EQ(session.mode(), SessionMode::Recovery);
+    press(KeyType::Char, U'D');
+    EXPECT_FALSE(store.exists(kTwoRecoveries[1].path));
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionTest, QuitDuringRecoveryKeepsEverythingPending) {
+    store.files[kTwoRecoveries[0].path] = "second";
+    session.offerRecovery(kTwoRecoveries);
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_TRUE(store.exists(kTwoRecoveries[0].path));
 }

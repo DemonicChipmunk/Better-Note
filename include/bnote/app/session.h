@@ -14,8 +14,14 @@
 
 namespace bnote {
 
-enum class SessionMode { Editing, NamePrompt, History, ConfirmExit };
+enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery };
 enum class SaveTarget { Internal, External };
+
+// Text left behind by a session that closed without saving it, found at launch.
+struct RecoveryItem {
+    std::string path;
+    std::string text;
+};
 
 // One entry of the shortcut bar, e.g. {"Ctrl+S", "Save"}.
 struct Shortcut {
@@ -62,6 +68,10 @@ public:
     // Called when the console is closing: writes unsaved changes to a named document.
     // Unnamed documents are left alone (they have no file to write to yet).
     void saveOnClose();
+    // Unsaved text from earlier sessions. Each one is offered in turn: restore it,
+    // leave it for the next launch, or delete it.
+    void offerRecovery(std::vector<RecoveryItem> items);
+
     // Where unnamed text goes when the console closes. Without one, it is not saved.
     void setRecoveryPath(std::string path);
 
@@ -76,6 +86,11 @@ private:
     void handlePrompt(const KeyEvent& event);
     void handleHistory(const KeyEvent& event);
     void handleExitConfirm(const KeyEvent& event);
+    void handleRecovery(const KeyEvent& event);
+    void showRecovery();  // sets the message for the first item, or leaves recovery
+    void restoreRecovery();
+    void deleteRecovery();
+    void skipRecovery();  // leave the first item for the next launch
 
     void confirmPrompt();
     void openPrompt(SaveTarget target);
@@ -110,6 +125,7 @@ private:
     std::string pendingOverwrite_;  // existing external path awaiting a second confirm
     std::string savedText_;     // text as of the last successful save
     std::string recoveryPath_;  // empty when no recovery file is set
+    std::vector<RecoveryItem> recovery_;  // pending items, the one offered first
     bool quitWarned_ = false;
     bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"
     bool quit_ = false;
