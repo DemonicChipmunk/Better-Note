@@ -14,7 +14,11 @@ write, and use the arrow keys to move the cursor.
 | Backspace      | Delete the character before the cursor |
 | Arrow keys     | Move the cursor (Up/Down move by screen row when wrapping) |
 | Ctrl+W         | Turn line wrapping on or off    |
-| Ctrl+Q         | Quit                            |
+| Ctrl+S         | Save (a new document asks for a name first) |
+| F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
+| Ctrl+R         | Open version history (Up/Down select, `r` reverts, Esc closes) |
+| Esc            | Cancel a prompt or close version history |
+| Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 
 Long lines wrap at the window width by default. With wrapping off, each line
 stays on one row, and the view scrolls sideways to follow the cursor.
@@ -23,6 +27,20 @@ Text is stored and saved as UTF-8, so accented letters, CJK characters, and
 emoji can be typed. The cursor moves one character at a time, and wide
 characters take two terminal columns. Glyph support depends on the console font.
 
+## Saving
+
+Ctrl+S saves the document in bnote's own storage folder,
+`%LOCALAPPDATA%\bnote\documents\<name>.bnote`. A new document asks for a name
+first. Each document is a single text file that holds the current text and
+every saved version, which Ctrl+R lists so you can revert to one.
+
+Documents saved this way autosave: 10 seconds after your last edit, or 180
+seconds after the first unsaved edit if you keep typing without a pause.
+
+F12 saves a plain-text copy outside the storage folder. It prompts for a path,
+which defaults to the terminal's working directory. The copy contains only the
+text, with no version history.
+
 ## Project layout
 
 ```
@@ -30,10 +48,13 @@ bnote/
 ├── CMakeLists.txt
 ├── README.md
 ├── include/bnote/           # Public headers, included as "bnote/<area>/<name>.h"
+│   ├── app/                 # Document session: save and history keys
 │   ├── cli/                 # Command-line argument parsing
 │   ├── editor/              # Text buffer and editor (no terminal code)
+│   ├── history/             # Saved versions and revert
 │   ├── input/               # Key events and escape sequence decoding
 │   ├── render/              # Builds the screen output
+│   ├── storage/             # Document files and the storage folder
 │   ├── terminal/            # Console handling (Windows only for now)
 │   └── version.h
 ├── src/                     # Implementation files, mirroring include/
