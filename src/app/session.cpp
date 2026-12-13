@@ -200,22 +200,26 @@ void Session::confirmPrompt() {
         if (!saveInternal(*path)) return;
         internalPath_ = *path;
     } else {
-        if (prompt_.empty() || isSeparator(prompt_.back())) {
+        // Windows drops trailing dots and spaces from a file name, so compare and
+        // write the path it will actually resolve to.
+        std::string path = prompt_;
+        while (!path.empty() && (path.back() == '.' || path.back() == ' ')) path.pop_back();
+        if (path.empty() || isSeparator(path.back())) {
             message_ = "Type a file name.";
             return;
         }
-        if (hasInternalExtension(prompt_)) {
+        if (hasInternalExtension(path)) {
             message_ = "Refusing to overwrite an internal document.";
             return;
         }
         // An existing file is only replaced after a second confirm on the same path.
-        if (prompt_ != externalPath_ && prompt_ != pendingOverwrite_ && store_.exists(prompt_)) {
-            pendingOverwrite_ = prompt_;
+        if (path != externalPath_ && path != pendingOverwrite_ && store_.exists(path)) {
+            pendingOverwrite_ = path;
             message_ = "File exists. Press Ctrl+S again to overwrite.";
             return;
         }
-        if (!saveExternal(prompt_)) return;
-        externalPath_ = prompt_;
+        if (!saveExternal(path)) return;
+        externalPath_ = path;
     }
     pendingOverwrite_.clear();
     prompt_.clear();

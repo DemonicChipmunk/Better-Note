@@ -539,3 +539,31 @@ TEST_F(SessionTest, TypingOrEscClearsPendingOverwrite) {
     EXPECT_EQ(store.files[path], "old");
     EXPECT_EQ(store.writes, 0);
 }
+
+TEST_F(SessionTest, ExternalSaveRefusesInternalExtensionWithTrailingDotOrSpace) {
+    type("text");
+    for (const std::string name : {"journal.bnote.", "journal.bnote "}) {
+        press(KeyType::SaveExternal);
+        type(name);
+        press(KeyType::Save);
+        EXPECT_EQ(session.mode(), SessionMode::NamePrompt) << name;
+        EXPECT_EQ(session.message(), "Refusing to overwrite an internal document.") << name;
+        press(KeyType::Escape);
+    }
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionTest, OverwriteCheckUsesPathWithoutTrailingDots) {
+    const std::string path = "C:\\work\\out.txt";
+    store.files[path] = "old";
+    type("new");
+    press(KeyType::SaveExternal);
+    type("out.txt..");
+    press(KeyType::Save);
+    EXPECT_EQ(session.message(), "File exists. Press Ctrl+S again to overwrite.");
+    EXPECT_EQ(store.files[path], "old");
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(store.files[path], "new");
+    EXPECT_EQ(store.files.size(), 1u);
+}
