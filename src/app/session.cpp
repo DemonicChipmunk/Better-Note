@@ -1,0 +1,270 @@
+#include "bnote/app/session.h"
+
+#include <optional>
+#include <utility>
+
+#include "bnote/storage/document_file.h"
+#include "bnote/text/utf8.h"
+
+namespace bnote {
+
+namespace {
+
+const char* const kQuitWarning = "Unsaved changes. Press Ctrl+Q again to quit.";
+
+// Same whitespace set validateInternalName trims.
+std::string trimmed(const std::string& s) {
+    const char* ws = " \t\r\n";
+    const std::size_t b = s.find_first_not_of(ws);
+    if (b == std::string::npos) return std::string();
+    const std::size_t e = s.find_last_not_of(ws);
+    return s.substr(b, e - b + 1);
+}
+
+bool isSeparator(char c) { return c == '\\' || c == '/'; }
+
+// Removes the last UTF-8 code point.
+void popCodePoint(std::string& s) {
+    while (!s.empty()) {
+        const unsigned char c = static_cast<unsigned char>(s.back());
+        s.pop_back();
+        if ((c & 0xC0) != 0x80) break;  // stop after the lead byte
+    }
+}
+
+}  // namespace
+
+Session::Session(DocumentStore& store, std::function<std::int64_t()> clock,
+                 std::string defaultDirectory)
+    : store_(store), clock_(std::move(clock)), defaultDirectory_(std::move(defaultDirectory)) {}
+
+void Session::handle(const KeyEvent& event) {
+    message_.clear();
+    switch (mode_) {
+    case SessionMode::Editing:    handleEditing(event); break;
+    case SessionMode::NamePrompt: handlePrompt(event); break;
+    case SessionMode::History:    handleHistory(event); break;
+    }
+    // The quit warning only holds for the key press straight after it.
+    if (event.type != KeyType::Quit) quitWarned_ = false;
+}
+
+void Session::tick() {
+    if (internalPath_.empty()) return;  // only named internal documents autosave
+    const std::int64_t now = clock_();
+    if (!autosave_.due(now)) return;
+    if (!dirty()) {
+        autosave_.noteSaved();
+        return;
+    }
+    if (!saveInternal(internalPath_)) {
+        // Still dirty; try again after the idle interval rather than on every tick.
+        autosave_.noteSaved();
+        autosave_.noteEdit(now);
+    }
+}
+
+void Session::handleEditing(const KeyEvent& event) {
+    switch (event.type) {
+    case KeyType::Save:
+        if (internalPath_.empty() && externalPath_.empty()) {
+            openPrompt(SaveTarget::Internal);
+        } else {
+            save();
+        }
+        return;
+    case KeyType::SaveExternal:
+        if (externalPath_.empty()) {
+            openPrompt(SaveTarget::External);
+        } else {
+            saveExternal(externalPath_);
+        }
+        return;
+    case KeyType::History:
+        if (history_.size() == 0) {
+            message_ = "No versions yet.";
+            return;
+        }
+        selection_ = history_.size() - 1;
+        mode_ = SessionMode::History;
+        return;
+    case KeyType::Quit:
+        quit();
+        return;
+    case KeyType::Escape:
+        return;
+    case KeyType::Char:
+    case KeyType::Enter:
+    case KeyType::Backspace:
+        editor_.handle(event);
+        if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+        return;
+    case KeyType::Up:
+    case KeyType::Down:
+    case KeyType::Left:
+    case KeyType::Right:
+    case KeyType::ToggleWrap:
+    case KeyType::Unknown:
+        editor_.handle(event);
+        return;
+    }
+}
+
+void Session::handlePrompt(const KeyEvent& event) {
+    switch (event.type) {
+    case KeyType::Char:
+        prompt_ += encodeUtf8(event.ch);
+        return;
+    case KeyType::Backspace:
+        popCodePoint(prompt_);
+        return;
+    case KeyType::Save:
+        confirmPrompt();
+        return;
+    case KeyType::Escape:
+        prompt_.clear();
+        mode_ = SessionMode::Editing;
+        return;
+    default:
+        return;  // Enter and everything else is ignored here
+    }
+}
+
+void Session::handleHistory(const KeyEvent& event) {
+    switch (event.type) {
+    case KeyType::Up:  // newer; the screen lists newest first
+        if (selection_ + 1 < history_.size()) ++selection_;
+        return;
+    case KeyType::Down:  // older
+        if (selection_ > 0) --selection_;
+        return;
+    case KeyType::Char:
+        if (event.ch == U'r' || event.ch == U'R') revertSelected();
+        return;
+    case KeyType::Escape:
+        mode_ = SessionMode::Editing;
+        return;
+    default:
+        return;
+    }
+}
+
+void Session::openPrompt(SaveTarget target) {
+    promptTarget_ = target;
+    prompt_.clear();
+    if (target == SaveTarget::External && !defaultDirectory_.empty()) {
+        prompt_ = defaultDirectory_;
+        while (!prompt_.empty() && isSeparator(prompt_.back())) prompt_.pop_back();
+        prompt_ += '\\';
+    }
+    mode_ = SessionMode::NamePrompt;
+}
+
+void Session::confirmPrompt() {
+    if (promptTarget_ == SaveTarget::Internal) {
+        if (std::optional<std::string> error = validateInternalName(prompt_)) {
+            message_ = *error;
+            return;
+        }
+        const std::string name = trimmed(prompt_);
+        const std::optional<std::string> path = internalPathFor(name);
+        if (!path) {
+            message_ = "Could not save: the documents folder is not available.";
+            return;
+        }
+        if (store_.exists(*path)) {
+            message_ = "A document named \"" + name + "\" already exists.";
+            return;
+        }
+        if (!saveInternal(*path)) return;
+        internalPath_ = *path;
+    } else {
+        if (prompt_.empty() || isSeparator(prompt_.back())) {
+            message_ = "Type a file name.";
+            return;
+        }
+        if (!saveExternal(prompt_)) return;
+        externalPath_ = prompt_;
+    }
+    prompt_.clear();
+    mode_ = SessionMode::Editing;
+}
+
+void Session::quit() {
+    if (!dirty() || quitWarned_) {
+        quit_ = true;
+        return;
+    }
+    // A named internal document is saved rather than lost.
+    if (!internalPath_.empty()) {
+        if (saveInternal(internalPath_)) {
+            quit_ = true;
+            return;
+        }
+        message_ += " Press Ctrl+Q again to quit.";
+    } else {
+        message_ = kQuitWarning;
+    }
+    quitWarned_ = true;
+}
+
+bool Session::dirty() const { return editor_.text() != savedText_; }
+
+bool Session::save() {
+    if (!internalPath_.empty()) return saveInternal(internalPath_);
+    return saveExternal(externalPath_);
+}
+
+bool Session::saveInternal(const std::string& path) {
+    const std::string text = editor_.text();
+    VersionHistory next = history_;
+    if (next.size() == 0 || next.at(next.size() - 1).text != text) {
+        next.record(text, clock_());
+    }
+    if (!store_.write(path, serializeDocument(StoredDocument{text, next.versions()}))) {
+        message_ = "Could not save: writing the file failed.";
+        return false;
+    }
+    history_ = std::move(next);
+    savedText_ = text;
+    autosave_.noteSaved();
+    message_ = "Saved";
+    return true;
+}
+
+bool Session::saveExternal(const std::string& path) {
+    const std::string text = editor_.text();
+    if (!store_.write(path, text)) {
+        message_ = "Could not save: writing the file failed.";
+        return false;
+    }
+    // An external copy of an internal document does not make the internal file current.
+    if (internalPath_.empty()) savedText_ = text;
+    message_ = "Saved";
+    return true;
+}
+
+void Session::revertSelected() {
+    if (internalPath_.empty()) return;
+    const std::int64_t now = clock_();
+    const std::string current = editor_.text();
+    const std::string restored = history_.at(selection_).text;
+
+    VersionHistory next = history_;
+    // Keep unsaved edits as a version, so reverting never loses text.
+    if (next.at(next.size() - 1).text != current) next.record(current, now);
+    next.revertTo(selection_, now);
+
+    if (!store_.write(internalPath_, serializeDocument(StoredDocument{restored, next.versions()}))) {
+        message_ = "Could not save: writing the file failed.";
+        return;
+    }
+    history_ = std::move(next);
+    editor_.setText(restored);
+    savedText_ = restored;
+    autosave_.noteSaved();
+    mode_ = SessionMode::Editing;
+    message_ = "Reverted to version " + std::to_string(selection_ + 1);
+}
+
+}  // namespace bnote

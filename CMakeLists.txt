@@ -32,6 +32,7 @@ endif()
 
 # All application logic lives in a library so the tests can link against it.
 add_library(bnote_core STATIC
+    src/app/session.cpp
     src/cli/command_line.cpp
     src/editor/editor.cpp
     src/editor/layout.cpp
@@ -68,6 +69,7 @@ if(BNOTE_BUILD_TESTS)
     include(GoogleTest)
 
     add_executable(bnote_tests
+        tests/app/session_test.cpp
         tests/cli/command_line_test.cpp
         tests/editor/editor_scrolling_test.cpp
         tests/editor/editor_test.cpp

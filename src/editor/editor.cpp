@@ -1,5 +1,7 @@
 #include "bnote/editor/editor.h"
 
+#include "bnote/text/utf8.h"
+
 namespace bnote {
 
 void Editor::handle(const KeyEvent& event) {
@@ -26,6 +28,28 @@ void Editor::handle(const KeyEvent& event) {
 void Editor::setViewSize(std::size_t rows, std::size_t cols) {
     viewport_.setSize(rows, cols);
     updateView();
+}
+
+void Editor::setText(const std::string& text) {
+    buffer_ = TextBuffer();
+    for (char32_t cp : toCodePoints(text)) {
+        if (cp == U'\n') {
+            buffer_.newline();
+        } else {
+            buffer_.insert(cp);
+        }
+    }
+    updateView();
+}
+
+std::string Editor::text() const {
+    std::string out;
+    const std::vector<std::string>& lines = buffer_.lines();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) out += '\n';
+        out += lines[i];
+    }
+    return out;
 }
 
 Layout Editor::layout() const {

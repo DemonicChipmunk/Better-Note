@@ -119,3 +119,41 @@ TEST(EditorTest, UnknownKeysAreIgnored) {
     EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"a"});
     EXPECT_TRUE(editor.running());
 }
+
+TEST(EditorTest, TextJoinsLinesWithNewline) {
+    Editor editor;
+    typeText(editor, "ab");
+    press(editor, KeyType::Enter);
+    press(editor, KeyType::Enter);
+    typeText(editor, "c");
+
+    EXPECT_EQ(editor.text(), "ab\n\nc");
+}
+
+TEST(EditorTest, TextOfEmptyDocumentIsEmpty) {
+    Editor editor;
+    EXPECT_EQ(editor.text(), "");
+}
+
+TEST(EditorTest, SetTextReplacesDocumentAndPutsCursorAtEnd) {
+    Editor editor;
+    typeText(editor, "old");
+    editor.setText("x\nh\xC3\xA9llo\n");
+
+    EXPECT_EQ(editor.text(), "x\nh\xC3\xA9llo\n");
+    ASSERT_EQ(editor.buffer().lines().size(), 3u);
+    EXPECT_EQ(editor.buffer().row(), 2u);
+    EXPECT_EQ(editor.buffer().col(), 0u);
+
+    editor.setText("ab\ncd");
+    EXPECT_EQ(editor.buffer().row(), 1u);
+    EXPECT_EQ(editor.buffer().col(), 2u);
+}
+
+TEST(EditorTest, SetTextScrollsCursorIntoView) {
+    Editor editor;
+    editor.setViewSize(2, 80);
+    editor.setText("1\n2\n3\n4\n5");
+
+    EXPECT_EQ(editor.viewport().top(), 3u);
+}

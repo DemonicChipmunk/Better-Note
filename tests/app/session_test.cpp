@@ -1,0 +1,438 @@
+#include "bnote/app/session.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+
+#include "bnote/storage/document_file.h"
+#include "bnote/storage/document_store.h"
+#include "bnote/text/utf8.h"
+
+namespace {
+
+using bnote::KeyEvent;
+using bnote::KeyType;
+using bnote::SaveTarget;
+using bnote::Session;
+using bnote::SessionMode;
+
+const std::string kDefaultDir = "C:\\work";
+
+class FakeStore : public bnote::DocumentStore {
+public:
+    bool exists(const std::string& path) const override { return files.count(path) != 0; }
+    bool read(const std::string& path, std::string& bytes) const override {
+        auto it = files.find(path);
+        if (it == files.end()) return false;
+        bytes = it->second;
+        return true;
+    }
+    bool write(const std::string& path, const std::string& bytes) override {
+        ++writes;
+        if (failWrites) return false;
+        files[path] = bytes;
+        return true;
+    }
+
+    std::map<std::string, std::string> files;
+    bool failWrites = false;
+    int writes = 0;
+};
+
+// Points %LOCALAPPDATA% at a temporary folder so internalPathFor never touches the
+// user's real profile, and restores it afterwards.
+class SessionTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        char* old = nullptr;
+        std::size_t len = 0;
+        if (_dupenv_s(&old, &len, "LOCALAPPDATA") == 0 && old != nullptr) oldLocalAppData_ = old;
+        std::free(old);
+        const std::filesystem::path dir =
+            std::filesystem::temp_directory_path() / "bnote_session_test";
+        std::filesystem::create_directories(dir);
+        _putenv_s("LOCALAPPDATA", dir.string().c_str());
+    }
+    void TearDown() override {
+        _putenv_s("LOCALAPPDATA", oldLocalAppData_ ? oldLocalAppData_->c_str() : "");
+    }
+
+    std::string pathFor(const std::string& name) {
+        std::optional<std::string> path = bnote::internalPathFor(name);
+        EXPECT_TRUE(path.has_value());
+        return path.value_or("");
+    }
+
+    void press(KeyType type, char32_t ch = U'\0') { session.handle(KeyEvent{type, ch}); }
+    void type(const std::string& text) {
+        for (char32_t cp : bnote::toCodePoints(text)) press(KeyType::Char, cp);
+    }
+    // Saves a new document internally under `name`.
+    void saveAs(const std::string& name) {
+        press(KeyType::Save);
+        type(name);
+        press(KeyType::Save);
+    }
+    std::string editorText() const { return session.editor().text(); }
+
+    std::optional<std::string> oldLocalAppData_;
+    FakeStore store;
+    std::int64_t now = 1000;
+    Session session{store, [this] { return now; }, kDefaultDir};
+};
+
+}  // namespace
+
+TEST_F(SessionTest, StartsEditingWithNoMessage) {
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(session.message(), "");
+    EXPECT_FALSE(session.quitRequested());
+    EXPECT_EQ(session.history().size(), 0u);
+}
+
+TEST_F(SessionTest, EditingKeysReachTheEditor) {
+    type("ab");
+    press(KeyType::Enter);
+    type("c");
+    EXPECT_EQ(editorText(), "ab\nc");
+}
+
+TEST_F(SessionTest, CtrlSOnNewDocumentOpensInternalPrompt) {
+    type("hi");
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(session.promptTarget(), SaveTarget::Internal);
+    EXPECT_EQ(session.prompt(), "");
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionTest, TypingInPromptBuildsName) {
+    type("hi");
+    press(KeyType::Save);
+    type("notes");
+    EXPECT_EQ(session.prompt(), "notes");
+    press(KeyType::Backspace);
+    EXPECT_EQ(session.prompt(), "note");
+    EXPECT_EQ(editorText(), "hi");  // prompt keys never reach the editor
+}
+
+TEST_F(SessionTest, EnterInPromptIsIgnored) {
+    press(KeyType::Save);
+    type("notes");
+    press(KeyType::Enter);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(session.prompt(), "notes");
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_EQ(editorText(), "");
+}
+
+TEST_F(SessionTest, CtrlSInPromptSavesFileAndSetsMessage) {
+    type("hello");
+    saveAs("notes");
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(session.message(), "Saved");
+    const std::string path = pathFor("notes");
+    EXPECT_NE(path.find("notes.bnote"), std::string::npos);
+    ASSERT_EQ(store.files.count(path), 1u);
+    std::optional<bnote::StoredDocument> doc = bnote::parseDocument(store.files[path]);
+    ASSERT_TRUE(doc.has_value());
+    EXPECT_EQ(doc->current, "hello");
+    ASSERT_EQ(doc->versions.size(), 1u);
+    EXPECT_EQ(doc->versions[0].text, "hello");
+    EXPECT_EQ(doc->versions[0].unixSeconds, 1000);
+    EXPECT_EQ(session.history().size(), 1u);
+}
+
+TEST_F(SessionTest, NameIsTrimmedBeforeSaving) {
+    type("x");
+    saveAs("  notes  ");
+    EXPECT_EQ(store.files.count(pathFor("notes")), 1u);
+}
+
+TEST_F(SessionTest, CtrlSOnSavedDocumentSavesWithoutPrompt) {
+    type("a");
+    saveAs("notes");
+    type("b");
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(session.message(), "Saved");
+    EXPECT_EQ(store.writes, 2);
+    std::optional<bnote::StoredDocument> doc = bnote::parseDocument(store.files[pathFor("notes")]);
+    ASSERT_TRUE(doc.has_value());
+    EXPECT_EQ(doc->current, "ab");
+    EXPECT_EQ(doc->versions.size(), 2u);
+}
+
+TEST_F(SessionTest, EscCancelsPrompt) {
+    type("a");
+    press(KeyType::Save);
+    type("notes");
+    press(KeyType::Escape);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_EQ(editorText(), "a");
+    // The next Ctrl+S prompts again, with an empty name.
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(session.prompt(), "");
+}
+
+TEST_F(SessionTest, DuplicateInternalNameIsRefused) {
+    const std::string path = pathFor("notes");
+    store.files[path] = "existing";
+    type("new text");
+    saveAs("notes");
+    EXPECT_NE(session.message().find("already exists"), std::string::npos);
+    EXPECT_EQ(store.files[path], "existing");
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+}
+
+TEST_F(SessionTest, InvalidNameIsRefusedAndPromptStaysOpen) {
+    type("x");
+    saveAs("a/b");
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_FALSE(session.message().empty());
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionTest, F12OpensExternalPromptWithDefaultFolder) {
+    press(KeyType::SaveExternal);
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+    EXPECT_EQ(session.promptTarget(), SaveTarget::External);
+    EXPECT_EQ(session.prompt(), "C:\\work\\");
+}
+
+TEST_F(SessionTest, DefaultFolderGetsExactlyOneTrailingSeparator) {
+    Session other(store, [] { return std::int64_t{0}; }, "C:\\work\\\\");
+    other.handle(KeyEvent{KeyType::SaveExternal});
+    EXPECT_EQ(other.prompt(), "C:\\work\\");
+}
+
+TEST_F(SessionTest, ExternalSaveWritesOnlyText) {
+    type("line1");
+    press(KeyType::Enter);
+    type("line2");
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(session.message(), "Saved");
+    ASSERT_EQ(store.files.count("C:\\work\\out.txt"), 1u);
+    EXPECT_EQ(store.files["C:\\work\\out.txt"], "line1\nline2");
+    EXPECT_EQ(session.history().size(), 0u);
+}
+
+TEST_F(SessionTest, ExternalDocumentSavesInPlaceWithCtrlSAndF12) {
+    type("a");
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Save);
+    type("b");
+    press(KeyType::Save);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(store.files["C:\\work\\out.txt"], "ab");
+    type("c");
+    press(KeyType::SaveExternal);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(store.files["C:\\work\\out.txt"], "abc");
+    EXPECT_EQ(store.files.size(), 1u);
+}
+
+TEST_F(SessionTest, ExternalDocumentDoesNotAutosave) {
+    type("a");
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Save);
+    type("b");
+    now += 1000;
+    session.tick();
+    EXPECT_EQ(store.files["C:\\work\\out.txt"], "a");
+}
+
+TEST_F(SessionTest, WriteFailureKeepsDocumentDirtyAndAddsNoVersion) {
+    type("a");
+    saveAs("notes");
+    store.failWrites = true;
+    type("b");
+    press(KeyType::Save);
+    EXPECT_EQ(session.history().size(), 1u);
+    EXPECT_NE(session.message().find("Could not save"), std::string::npos);
+    // Still dirty: quitting warns first.
+    press(KeyType::Quit);
+    EXPECT_FALSE(session.quitRequested());
+    // Once writes work again, the next save records the edit.
+    store.failWrites = false;
+    press(KeyType::Save);
+    EXPECT_EQ(session.history().size(), 2u);
+}
+
+TEST_F(SessionTest, WriteFailureOnFirstSaveAddsNoVersion) {
+    store.failWrites = true;
+    type("a");
+    saveAs("notes");
+    EXPECT_EQ(session.history().size(), 0u);
+    EXPECT_NE(session.message().find("Could not save"), std::string::npos);
+    EXPECT_TRUE(store.files.empty());
+}
+
+TEST_F(SessionTest, SaveAddsVersionOnlyWhenTextChanged) {
+    type("a");
+    saveAs("notes");
+    press(KeyType::Save);
+    EXPECT_EQ(session.history().size(), 1u);
+    EXPECT_EQ(session.message(), "Saved");
+}
+
+TEST_F(SessionTest, AutosaveRunsTenSecondsAfterEdit) {
+    type("a");
+    saveAs("notes");
+    const int writesAfterFirstSave = store.writes;
+    now = 2000;
+    type("b");
+    now = 2009;
+    session.tick();
+    EXPECT_EQ(store.writes, writesAfterFirstSave);
+    now = 2010;
+    session.tick();
+    EXPECT_EQ(store.writes, writesAfterFirstSave + 1);
+    EXPECT_EQ(session.history().size(), 2u);
+    EXPECT_EQ(session.history().at(1).text, "ab");
+    // Nothing left to save.
+    now = 3000;
+    session.tick();
+    EXPECT_EQ(store.writes, writesAfterFirstSave + 1);
+}
+
+TEST_F(SessionTest, FailedAutosaveRetriesAfterIdleIntervalNotEveryTick) {
+    type("a");
+    saveAs("notes");
+    store.failWrites = true;
+    now = 2000;
+    type("b");
+    now = 2010;
+    session.tick();
+    const int writes = store.writes;
+    EXPECT_NE(session.message().find("Could not save"), std::string::npos);
+    session.tick();
+    now = 2015;
+    session.tick();
+    EXPECT_EQ(store.writes, writes);
+    store.failWrites = false;
+    now = 2020;
+    session.tick();
+    EXPECT_EQ(store.writes, writes + 1);
+    EXPECT_EQ(session.history().size(), 2u);
+}
+
+TEST_F(SessionTest, UnnamedDocumentDoesNotAutosave) {
+    type("a");
+    now += 1000;
+    session.tick();
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionTest, CtrlROpensHistoryAtNewestVersion) {
+    type("a");
+    saveAs("notes");
+    type("b");
+    press(KeyType::Save);
+    press(KeyType::History);
+    EXPECT_EQ(session.mode(), SessionMode::History);
+    EXPECT_EQ(session.historySelection(), 1u);
+    press(KeyType::Down);  // older
+    EXPECT_EQ(session.historySelection(), 0u);
+    press(KeyType::Down);  // clamps at the oldest
+    EXPECT_EQ(session.historySelection(), 0u);
+    press(KeyType::Up);  // newer
+    press(KeyType::Up);  // clamps at the newest
+    EXPECT_EQ(session.historySelection(), 1u);
+}
+
+TEST_F(SessionTest, HistoryKeysNeverReachTheEditor) {
+    type("a");
+    saveAs("notes");
+    press(KeyType::History);
+    type("x");
+    press(KeyType::Enter);
+    press(KeyType::Backspace);
+    press(KeyType::Escape);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(editorText(), "a");
+}
+
+TEST_F(SessionTest, RevertAddsNewVersionAndRestoresText) {
+    type("old");
+    saveAs("notes");
+    press(KeyType::Backspace);
+    press(KeyType::Backspace);
+    press(KeyType::Backspace);
+    type("new");
+    press(KeyType::Save);
+    ASSERT_EQ(session.history().size(), 2u);
+    press(KeyType::History);
+    press(KeyType::Down);
+    press(KeyType::Char, U'r');
+    EXPECT_EQ(editorText(), "old");
+    EXPECT_EQ(session.history().size(), 3u);
+    EXPECT_EQ(session.history().at(2).text, "old");
+    EXPECT_EQ(session.history().at(1).text, "new");
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    std::optional<bnote::StoredDocument> doc = bnote::parseDocument(store.files[pathFor("notes")]);
+    ASSERT_TRUE(doc.has_value());
+    EXPECT_EQ(doc->current, "old");
+    EXPECT_EQ(doc->versions.size(), 3u);
+    // The restored text counts as saved.
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+}
+
+TEST_F(SessionTest, RevertKeepsUnsavedEditsAsAVersion) {
+    type("a");
+    saveAs("notes");
+    type("b");  // unsaved
+    press(KeyType::History);
+    press(KeyType::Char, U'r');
+    EXPECT_EQ(editorText(), "a");
+    ASSERT_EQ(session.history().size(), 3u);
+    EXPECT_EQ(session.history().at(1).text, "ab");
+    EXPECT_EQ(session.history().at(2).text, "a");
+}
+
+TEST_F(SessionTest, CtrlQWithUnsavedChangesWarnsFirst) {
+    type("a");
+    press(KeyType::Quit);
+    EXPECT_FALSE(session.quitRequested());
+    EXPECT_FALSE(session.message().empty());
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+}
+
+TEST_F(SessionTest, CtrlQWarningResetsAfterAnotherKey) {
+    type("a");
+    press(KeyType::Quit);
+    type("b");
+    press(KeyType::Quit);
+    EXPECT_FALSE(session.quitRequested());
+}
+
+TEST_F(SessionTest, CtrlQOnCleanDocumentQuits) {
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+}
+
+TEST_F(SessionTest, CtrlQOnInternalDocumentSavesThenQuits) {
+    type("a");
+    saveAs("notes");
+    type("b");
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(session.history().size(), 2u);
+    EXPECT_EQ(session.history().at(1).text, "ab");
+}

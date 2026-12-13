@@ -2,6 +2,7 @@
 #define BNOTE_EDITOR_EDITOR_H
 
 #include <cstddef>
+#include <string>
 
 #include "bnote/editor/layout.h"
 #include "bnote/editor/text_buffer.h"
@@ -17,6 +18,12 @@ public:
 
     // Sets the size of the text area in rows and columns, and keeps the cursor visible.
     void setViewSize(std::size_t rows, std::size_t cols);
+
+    // Replaces the whole document with `text` (lines split on '\n'), puts the
+    // cursor at the end, and keeps it visible.
+    void setText(const std::string& text);
+    // The whole document, lines joined with '\n'.
+    std::string text() const;
 
     // How the document currently appears on screen.
     Layout layout() const;
