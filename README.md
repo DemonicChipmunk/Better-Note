@@ -19,6 +19,7 @@ write, and use the arrow keys to move the cursor.
 | Ctrl+S         | Save (a new document asks for a name first) |
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
 | Ctrl+R         | Open version history (Up/Down select, `r` reverts, Esc closes) |
+| Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |
 | Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 

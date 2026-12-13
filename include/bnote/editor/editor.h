@@ -14,7 +14,14 @@ namespace bnote {
 // Applies key presses to the document. Knows nothing about the terminal.
 class Editor {
 public:
+    enum class FindResult { Found, Wrapped, NotFound };
+
     void handle(const KeyEvent& event);
+
+    // Selects the next occurrence of `query` (one line, not empty) and moves the cursor to
+    // its end. The search starts at the cursor, or at the start of the current selection
+    // when `skipCurrent` is false. Wraps to the top of the document if needed.
+    FindResult selectMatch(const std::string& query, bool skipCurrent);
 
     // Sets the size of the text area in rows and columns, and keeps the cursor visible.
     void setViewSize(std::size_t rows, std::size_t cols);

@@ -177,3 +177,7 @@ TEST(KeyDecoderTest, ShiftedArrowKeysDecodeToSelectionKeys) {
     EXPECT_EQ(decodeAll("\x1b[1;2A\x1b[1;2D"),
               (std::vector<KeyEvent>{{KeyType::ShiftUp, '\0'}, {KeyType::ShiftLeft, '\0'}}));
 }
+
+TEST(KeyDecoderTest, CtrlFDecodesToFind) {
+    EXPECT_EQ(decodeAll("\x06"), (std::vector<KeyEvent>{{KeyType::Find, '\0'}}));
+}

@@ -84,6 +84,7 @@ void Session::handle(const KeyEvent& event) {
     case SessionMode::ConfirmExit: handleExitConfirm(event); break;
     case SessionMode::Recovery:    handleRecovery(event); break;
     case SessionMode::Open:        handleOpen(event); break;
+    case SessionMode::Find:        handleFind(event); break;
     }
     // The quit warning only holds for the key press straight after it.
     if (event.type != KeyType::Quit) quitWarned_ = false;
@@ -102,6 +103,7 @@ std::vector<Shortcut> Session::shortcuts() const {
         keys.insert(keys.end(), {
             {"F12", "Save as"},
             {"Ctrl+R", "History"},
+            {"Ctrl+F", "Find"},
             {"Ctrl+W", editor_.wrapping() ? "Wrap: on" : "Wrap: off"},
             {"Shift+Arrows", "Select"},
         });
@@ -124,6 +126,8 @@ std::vector<Shortcut> Session::shortcuts() const {
         return {{"R", "Restore now"}, {"L", "Later"}, {"D", "Delete"}};
     case SessionMode::Open:
         return {{"Up/Down", "Select file"}, {"Enter", "Open"}, {"Esc", "Cancel"}};
+    case SessionMode::Find:
+        return {{"Enter", "Next match"}, {"Esc", "Done"}};
     }
     return {};
 }
@@ -185,6 +189,10 @@ void Session::handleEditing(const KeyEvent& event) {
         } else {
             saveExternal(externalPath_);
         }
+        return;
+    case KeyType::Find:
+        mode_ = SessionMode::Find;
+        message_ = "Type the text to find.";
         return;
     case KeyType::History:
         if (history_.size() == 0) {
@@ -319,6 +327,48 @@ void Session::handleOpen(const KeyEvent& event) {
         quit_ = true;
         return;
     default:
+        return;
+    }
+}
+
+void Session::handleFind(const KeyEvent& event) {
+    switch (event.type) {
+    case KeyType::Char:
+        findText_ += encodeUtf8(event.ch);
+        runFind(false);  // incremental: the match is refined as the text is typed
+        return;
+    case KeyType::Backspace:
+        popCodePoint(findText_);
+        runFind(false);
+        return;
+    case KeyType::Enter:
+    case KeyType::Find:
+        runFind(true);  // the next match after the current one
+        return;
+    case KeyType::Escape:
+        mode_ = SessionMode::Editing;  // the match stays selected, ready to copy
+        return;
+    case KeyType::Quit:
+        quit();
+        return;
+    default:
+        return;
+    }
+}
+
+void Session::runFind(bool skipCurrent) {
+    if (findText_.empty()) {
+        message_ = "Type the text to find.";
+        return;
+    }
+    switch (editor_.selectMatch(findText_, skipCurrent)) {
+    case Editor::FindResult::Found:
+        return;
+    case Editor::FindResult::Wrapped:
+        message_ = "Search wrapped to the start.";
+        return;
+    case Editor::FindResult::NotFound:
+        message_ = "No match for \"" + findText_ + "\".";
         return;
     }
 }

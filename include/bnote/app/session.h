@@ -15,7 +15,7 @@
 
 namespace bnote {
 
-enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery, Open };
+enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery, Open, Find };
 enum class SaveTarget { Internal, External };
 
 // Text left behind by a session that closed without saving it, found at launch.
@@ -88,6 +88,7 @@ public:
     // Sets the status row text.
     void notify(const std::string& text) { message_ = text; }
     const std::vector<OpenChoice>& openChoices() const { return choices_; }
+    const std::string& findText() const { return findText_; }  // the text being searched for
     std::size_t openSelection() const { return choice_; }
 
     // Unsaved text from earlier sessions. Each one is offered in turn: restore it,
@@ -110,6 +111,8 @@ private:
     void handleExitConfirm(const KeyEvent& event);
     void handleRecovery(const KeyEvent& event);
     void handleOpen(const KeyEvent& event);
+    void handleFind(const KeyEvent& event);
+    void runFind(bool skipCurrent);
     void rememberRecent(const std::string& path);
     // Takes the edit lock on `path` for this session. False if another session has it.
     bool claim(const std::string& path);
@@ -156,6 +159,7 @@ private:
     std::vector<RecoveryItem> recovery_;  // pending items, the one offered first
     std::vector<OpenChoice> choices_;     // files offered by the open picker
     std::size_t choice_ = 0;              // highlighted entry of the open picker
+    std::string findText_;                // the last text searched for
     std::string recentsPath_;             // empty when recent files are not kept
     std::string lockedPath_;              // the file whose edit lock this session holds
     bool readOnly_ = false;

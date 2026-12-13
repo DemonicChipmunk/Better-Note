@@ -47,6 +47,7 @@ void Editor::handle(const KeyEvent& event) {
     case KeyType::Save:
     case KeyType::History:
     case KeyType::SaveExternal:
+    case KeyType::Find:
     case KeyType::Copy:
     case KeyType::Unknown:    break;
     }
@@ -65,6 +66,38 @@ std::string Editor::selectedText() const {
         return buffer_.textBetween(anchorRow_, anchorCol_, buffer_.row(), buffer_.col());
     }
     return buffer_.textBetween(buffer_.row(), buffer_.col(), anchorRow_, anchorCol_);
+}
+
+Editor::FindResult Editor::selectMatch(const std::string& query, bool skipCurrent) {
+    if (query.empty()) return FindResult::NotFound;
+    const auto& lines = buffer_.lines();
+    const std::size_t count = lines.size();
+    std::size_t row = buffer_.row();
+    std::size_t col = buffer_.col();
+    if (!skipCurrent && hasSelection() &&
+        (anchorRow_ < row || (anchorRow_ == row && anchorCol_ < col))) {
+        row = anchorRow_;  // keep the current match if the query still matches it
+        col = anchorCol_;
+    }
+
+    // One pass over every line, plus the first line again for matches before the cursor.
+    for (std::size_t step = 0; step <= count; ++step) {
+        const std::size_t lineRow = (row + step) % count;
+        const std::string& line = lines[lineRow];
+        const std::size_t from = step == 0 ? byteOffset(line, col) : 0;
+        const std::size_t at = line.find(query, from);
+        if (at == std::string::npos) continue;
+
+        const std::size_t startCol = codePointCount(std::string_view(line).substr(0, at));
+        const std::size_t endCol = startCol + codePointCount(query);
+        buffer_.moveTo(lineRow, endCol);
+        selecting_ = true;
+        anchorRow_ = lineRow;
+        anchorCol_ = startCol;
+        updateView();
+        return row + step >= count ? FindResult::Wrapped : FindResult::Found;
+    }
+    return FindResult::NotFound;
 }
 
 void Editor::deleteSelection() {

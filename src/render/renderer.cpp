@@ -60,6 +60,9 @@ std::string statusLine(const Session& session, std::size_t cols) {
         body = (session.promptTarget() == SaveTarget::Internal ? "Save Internally: " : "Save Externally: ") +
                session.prompt();
         if (!session.message().empty()) body += "  -  " + session.message();
+    } else if (session.mode() == SessionMode::Find) {
+        body = "Find: " + session.findText();
+        if (!session.message().empty()) body += "  -  " + session.message();
     } else {
         body = session.message();
     }

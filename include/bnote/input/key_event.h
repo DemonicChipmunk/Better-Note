@@ -22,6 +22,7 @@ enum class KeyType {
     ShiftDown,
     ShiftLeft,
     ShiftRight,
+    Find,       // Ctrl+F: search the document
     Unknown,
 };
 

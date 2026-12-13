@@ -897,3 +897,42 @@ TEST_F(SessionTest, ReadOnlyFileIsNamedInTheStatusRow) {
     ASSERT_TRUE(other.openDocument("C:\\work\\a.txt"));
     EXPECT_NE(other.message().find("read-only"), std::string::npos);
 }
+
+TEST_F(SessionTest, CtrlFSearchesAsYouTypeAndEnterGoesToTheNextMatch) {
+    type("one two one");
+    press(KeyType::Find);
+    EXPECT_EQ(session.mode(), SessionMode::Find);
+    type("on");
+    EXPECT_EQ(session.editor().selectedText(), "on");
+    EXPECT_EQ(session.editor().buffer().col(), 2u);  // first "on", at the start
+    press(KeyType::Enter);
+    EXPECT_EQ(session.editor().selectedText(), "on");
+    EXPECT_EQ(session.editor().buffer().col(), 10u);  // the second "on", in "one"
+    press(KeyType::Enter);
+    EXPECT_EQ(session.editor().buffer().col(), 2u);  // nothing after it: wraps to the first
+    EXPECT_EQ(session.message(), "Search wrapped to the start.");
+}
+
+TEST_F(SessionTest, FindReportsNoMatchAndEscapeKeepsTheSelection) {
+    type("abc");
+    press(KeyType::Find);
+    type("zz");
+    EXPECT_EQ(session.message(), "No match for \"zz\".");
+    press(KeyType::Backspace);
+    press(KeyType::Backspace);
+    press(KeyType::Char, U'c');
+    press(KeyType::Escape);
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(session.editor().selectedText(), "c");
+}
+
+TEST_F(SessionTest, FindWorksInReadOnlySessions) {
+    store.files["C:\\work\\a.txt"] = "find me";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument("C:\\work\\a.txt"));
+    other.handle({KeyType::Find, U'\0'});
+    other.handle({KeyType::Char, U'm'});
+    EXPECT_EQ(other.editor().selectedText(), "m");
+    EXPECT_EQ(other.editor().text(), "find me");
+}

@@ -11,6 +11,7 @@ constexpr std::size_t kMaxCsiParams = 16;
 constexpr char kCtrlS = '\x13';
 constexpr char kCtrlR = '\x12';
 constexpr char kCtrlC = '\x03';
+constexpr char kCtrlF = '\x06';
 constexpr char kBackspace = '\x08';
 constexpr char kDelete = '\x7f';
 
@@ -32,6 +33,9 @@ KeyEvent decodeNormal(char c) {
     }
     if (c == kCtrlC) {
         return KeyEvent{KeyType::Copy};
+    }
+    if (c == kCtrlF) {
+        return KeyEvent{KeyType::Find};
     }
     if (c == kCtrlW) {
         return KeyEvent{KeyType::ToggleWrap};

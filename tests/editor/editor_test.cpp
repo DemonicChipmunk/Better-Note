@@ -206,3 +206,52 @@ TEST(EditorTest, SelectionAcrossLinesCopiesTheNewline) {
     press(editor, KeyType::ShiftUp);
     EXPECT_EQ(editor.selectedText(), "\ncd");
 }
+
+TEST(EditorTest, SelectMatchSelectsTheFirstMatchAfterTheCursor) {
+    Editor editor;
+    editor.setText("cat dog cat");
+    editor.buffer();  // cursor is at the end
+    press(editor, KeyType::Left, U'\0');
+    while (editor.buffer().col() > 0) press(editor, KeyType::Left);
+    EXPECT_EQ(editor.selectMatch("cat", true), Editor::FindResult::Found);
+    EXPECT_EQ(editor.selectedText(), "cat");
+    EXPECT_EQ(editor.buffer().col(), 3u);
+}
+
+TEST(EditorTest, SelectMatchWithSkipCurrentMovesOnToTheNextMatch) {
+    Editor editor;
+    editor.setText("cat dog cat");
+    while (editor.buffer().col() > 0) press(editor, KeyType::Left);
+    ASSERT_EQ(editor.selectMatch("cat", true), Editor::FindResult::Found);
+    EXPECT_EQ(editor.selectMatch("cat", true), Editor::FindResult::Found);
+    EXPECT_EQ(editor.buffer().col(), 11u);
+}
+
+TEST(EditorTest, SelectMatchWrapsToTheTopAndSaysSo) {
+    Editor editor;
+    editor.setText("cat dog");
+    EXPECT_EQ(editor.selectMatch("cat", true), Editor::FindResult::Wrapped);
+    EXPECT_EQ(editor.selectedText(), "cat");
+}
+
+TEST(EditorTest, SelectMatchFindsAcrossLinesOnlyWithinEachLine) {
+    Editor editor;
+    editor.setText("ab\ncd");
+    EXPECT_EQ(editor.selectMatch("bc", true), Editor::FindResult::NotFound);
+    EXPECT_FALSE(editor.hasSelection());
+}
+
+TEST(EditorTest, SelectMatchReportsNoMatchAndEmptyQuery) {
+    Editor editor;
+    editor.setText("hello");
+    EXPECT_EQ(editor.selectMatch("xyz", true), Editor::FindResult::NotFound);
+    EXPECT_EQ(editor.selectMatch("", true), Editor::FindResult::NotFound);
+}
+
+TEST(EditorTest, SelectMatchCountsCharactersNotBytes) {
+    Editor editor;
+    editor.setText("héllo wörld");
+    EXPECT_EQ(editor.selectMatch("wörld", true), Editor::FindResult::Wrapped);
+    EXPECT_EQ(editor.buffer().col(), 11u);
+    EXPECT_EQ(editor.selectedText(), "wörld");
+}
