@@ -1,8 +1,83 @@
 #include "bnote/render/renderer.h"
 
+#include <algorithm>
+
+#include "bnote/history/line_diff.h"
 #include "bnote/text/utf8.h"
 
 namespace bnote {
+
+namespace {
+
+constexpr const char* kGreen = "\x1b[32m";
+constexpr const char* kRed = "\x1b[31m";
+constexpr const char* kReset = "\x1b[0m";
+
+// The text cut to `width` columns and padded with spaces to exactly that width.
+std::string padded(const std::string& text, std::size_t width) {
+    std::string cell = displaySlice(text, 0, width);
+    const std::size_t used = displayWidth(cell, codePointCount(cell));
+    cell.append(width > used ? width - used : 0, ' ');
+    return cell;
+}
+
+std::string statusText(const Session& session) {
+    if (session.mode() == SessionMode::NamePrompt) {
+        const char* title = session.promptTarget() == SaveTarget::Internal
+                                ? "Save Internally: " : "Save Externally: ";
+        return title + session.prompt();
+    }
+    return session.message();
+}
+
+// Version list on the left, changes of the selected version on the right,
+// exactly `height` rows joined by "\r\n" with no trailing break.
+std::string renderHistory(const Session& session, std::size_t height, std::size_t cols) {
+    const VersionHistory& history = session.history();
+    const std::size_t count = history.size();
+    const std::size_t leftWidth = cols / 2;
+    const std::size_t rightWidth = cols > leftWidth + 1 ? cols - leftWidth - 1 : 0;
+
+    // Screen position 0 is the newest version; Session indices are oldest first.
+    const bool hasSelection = count > 0 && session.historySelection() < count;
+    const std::size_t selectedPos = hasSelection ? count - 1 - session.historySelection() : 0;
+    const std::size_t listTop = selectedPos >= height ? selectedPos - height + 1 : 0;
+
+    std::vector<DiffLine> changes;
+    if (hasSelection) {
+        for (const DiffLine& line : history.changesIn(session.historySelection())) {
+            if (line.kind != DiffKind::Same) changes.push_back(line);
+        }
+    }
+
+    std::string out;
+    for (std::size_t row = 0; row < height; ++row) {
+        if (row > 0) out += "\r\n";
+
+        std::string left;
+        const std::size_t pos = listTop + row;
+        if (count == 0) {
+            if (row == 0) left = "No versions yet.";
+        } else if (pos < count) {
+            left = (pos == selectedPos ? "> " : "  ") + std::string("Version ") +
+                   std::to_string(count - pos);
+        }
+        out += padded(left, leftWidth);
+        out += '|';
+
+        if (row < changes.size() && rightWidth > 0) {
+            const DiffLine& line = changes[row];
+            const bool added = line.kind == DiffKind::Added;
+            out += added ? kGreen : kRed;
+            out += displaySlice((added ? "+ " : "- ") + line.text, 0, rightWidth);
+            out += kReset;
+        }
+        out += "\x1b[K";
+    }
+    return out;
+}
+
+} // namespace
 
 std::string renderFrame(const Layout& layout, const Viewport& viewport) {
     // Hide the cursor while drawing, redraw from the top-left, then show it at the editing position.
@@ -26,6 +101,35 @@ std::string renderFrame(const Layout& layout, const Viewport& viewport) {
     const std::size_t screenColumn = cursor.column - viewport.left() + 1;
     frame += "\x1b[" + std::to_string(screenRow) + ";" + std::to_string(screenColumn) + "H";
     frame += "\x1b[?25h";
+    return frame;
+}
+
+std::string renderSession(const Session& session, ScreenSize screen) {
+    const std::size_t editorRows = screen.rows > 1 ? screen.rows - 1 : 1;
+    const std::string status = displaySlice(statusText(session), 0, screen.cols);
+
+    std::string frame;
+    if (session.mode() == SessionMode::History) {
+        frame = "\x1b[?25l\x1b[H" + renderHistory(session, editorRows, screen.cols);
+        frame += "\r\n" + status + "\x1b[K\x1b[J";
+        return frame;
+    }
+
+    const Editor& editor = session.editor();
+    const Layout layout = editor.layout();
+    Viewport viewport = editor.viewport();
+    viewport.setSize(editorRows, screen.cols);
+    const CursorPosition cursor = layout.cursor();
+    viewport.scrollTo(cursor.visualRow, editor.wrapping() ? 0 : cursor.column);
+    frame = renderFrame(layout, viewport);
+
+    // renderFrame ends with "<clear>\x1b[row;colH\x1b[?25h". Put the status row in
+    // before the cursor placement, then restore the cursor.
+    const std::string showCursor = "\x1b[?25h";
+    const std::size_t placeAt = frame.rfind("\x1b[", frame.size() - showCursor.size() - 1);
+    const std::string place = frame.substr(placeAt, frame.size() - showCursor.size() - placeAt);
+    frame.resize(placeAt);
+    frame += "\x1b[" + std::to_string(screen.rows) + ";1H" + status + "\x1b[K" + place + showCursor;
     return frame;
 }
 

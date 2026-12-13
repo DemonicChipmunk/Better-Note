@@ -136,3 +136,136 @@ TEST(RendererTest, UnwrappedLongLineIsScrolledSidewaysToCursor) {
     EXPECT_EQ(frame.find("abcdef"), std::string::npos);
     EXPECT_NE(frame.find("\x1b[1;5H\x1b[?25h"), std::string::npos);
 }
+
+// ---- renderSession ----
+
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <optional>
+
+#include "bnote/app/session.h"
+#include "bnote/storage/document_store.h"
+
+namespace {
+
+class FakeStore : public bnote::DocumentStore {
+public:
+    bool exists(const std::string& path) const override { return files.count(path) != 0; }
+    bool read(const std::string& path, std::string& bytes) const override {
+        auto it = files.find(path);
+        if (it == files.end()) return false;
+        bytes = it->second;
+        return true;
+    }
+    bool write(const std::string& path, const std::string& bytes) override {
+        files[path] = bytes;
+        return true;
+    }
+    std::map<std::string, std::string> files;
+};
+
+class RendererSessionTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        char* old = nullptr;
+        std::size_t len = 0;
+        if (_dupenv_s(&old, &len, "LOCALAPPDATA") == 0 && old != nullptr) oldLocalAppData_ = old;
+        std::free(old);
+        const std::filesystem::path dir =
+            std::filesystem::temp_directory_path() / "bnote_renderer_test";
+        std::filesystem::create_directories(dir);
+        _putenv_s("LOCALAPPDATA", dir.string().c_str());
+    }
+    void TearDown() override {
+        _putenv_s("LOCALAPPDATA", oldLocalAppData_ ? oldLocalAppData_->c_str() : "");
+    }
+
+    void press(bnote::KeyType type, char32_t ch = U'\0') { session.handle({type, ch}); }
+    void type(const std::string& text) {
+        for (char32_t cp : bnote::toCodePoints(text)) press(bnote::KeyType::Char, cp);
+    }
+    // Saves under a fresh name, then edits and saves again so two versions exist.
+    void makeTwoVersions() {
+        type("alpha");
+        press(bnote::KeyType::Save);
+        type("doc");
+        press(bnote::KeyType::Save);
+        press(bnote::KeyType::Backspace);
+        type("X");
+        press(bnote::KeyType::Save);
+    }
+    std::string draw(std::size_t rows = 10, std::size_t cols = 60) {
+        session.editor().setViewSize(rows - 1, cols);
+        return bnote::renderSession(session, {rows, cols});
+    }
+
+    std::optional<std::string> oldLocalAppData_;
+    FakeStore store;
+    std::int64_t now = 1000;
+    bnote::Session session{store, [this] { return now += 10; }, "C:\\work"};
+};
+
+} // namespace
+
+TEST_F(RendererSessionTest, BottomRowShowsSaveInternallyTitle) {
+    press(bnote::KeyType::Save);
+    type("abc");
+    const std::string frame = draw();
+    EXPECT_NE(frame.find("Save Internally: abc"), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, BottomRowShowsSaveExternallyTitle) {
+    press(bnote::KeyType::SaveExternal);
+    const std::string frame = draw();
+    EXPECT_NE(frame.find("Save Externally: C:\\work"), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, MessageShownOnBottomRow) {
+    type("x");
+    press(bnote::KeyType::Save);
+    type("doc");
+    press(bnote::KeyType::Save);
+    ASSERT_EQ(session.message(), "Saved");
+    const std::string frame = draw();
+    const std::size_t lastRow = frame.find("\x1b[10;1HSaved");  // row 10 of 10
+    EXPECT_NE(lastRow, std::string::npos);
+}
+
+TEST_F(RendererSessionTest, EditorAreaIsOneRowShorter) {
+    type("hello");
+    const std::string frame = draw(5, 20);
+    std::size_t breaks = 0;
+    for (std::size_t at = frame.find("\r\n"); at != std::string::npos;
+         at = frame.find("\r\n", at + 2)) {
+        ++breaks;
+    }
+    EXPECT_EQ(breaks, 3u);  // 4 editor rows; the 5th screen row is the status row
+}
+
+TEST_F(RendererSessionTest, AddedLinesUseGreenEscape) {
+    makeTwoVersions();
+    press(bnote::KeyType::History);
+    ASSERT_EQ(session.mode(), bnote::SessionMode::History);
+    const std::string frame = draw();
+    EXPECT_NE(frame.find("\x1b[32m"), std::string::npos);
+    EXPECT_NE(frame.find("\x1b[0m"), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, RemovedLinesUseRedEscape) {
+    makeTwoVersions();
+    press(bnote::KeyType::History);
+    const std::string frame = draw();
+    EXPECT_NE(frame.find("\x1b[31m"), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, HistoryListsVersionsNewestFirstNumberedFromOne) {
+    makeTwoVersions();
+    press(bnote::KeyType::History);
+    const std::string frame = draw();
+    const std::size_t two = frame.find("Version 2");
+    const std::size_t one = frame.find("Version 1");
+    ASSERT_NE(two, std::string::npos);
+    ASSERT_NE(one, std::string::npos);
+    EXPECT_LT(two, one);
+}
