@@ -269,3 +269,16 @@ TEST_F(RendererSessionTest, HistoryListsVersionsNewestFirstNumberedFromOne) {
     ASSERT_NE(one, std::string::npos);
     EXPECT_LT(two, one);
 }
+
+TEST_F(RendererSessionTest, HistoryRowShowsVersionTimeInUtc) {
+    bnote::Session timed{store, [] { return std::int64_t{0}; }, "C:\\work"};
+    timed.handle({bnote::KeyType::Char, U'a'});
+    timed.handle({bnote::KeyType::Save, U'\0'});
+    for (char32_t c : bnote::toCodePoints("timed")) timed.handle({bnote::KeyType::Char, c});
+    timed.handle({bnote::KeyType::Save, U'\0'});
+    timed.handle({bnote::KeyType::History, U'\0'});
+    ASSERT_EQ(timed.mode(), bnote::SessionMode::History);
+    timed.editor().setViewSize(9, 80);
+    const std::string frame = bnote::renderSession(timed, {10, 80});
+    EXPECT_NE(frame.find("1970-01-01 00:00:00"), std::string::npos);
+}

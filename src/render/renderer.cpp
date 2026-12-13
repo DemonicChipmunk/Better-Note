@@ -1,6 +1,8 @@
 #include "bnote/render/renderer.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
 
 #include "bnote/history/line_diff.h"
 #include "bnote/text/utf8.h"
@@ -19,6 +21,31 @@ std::string padded(const std::string& text, std::size_t width) {
     const std::size_t used = displayWidth(cell, codePointCount(cell));
     cell.append(width > used ? width - used : 0, ' ');
     return cell;
+}
+
+// "YYYY-MM-DD HH:MM:SS" in UTC, by integer arithmetic only (days-from-civil inverse).
+std::string formatUtc(std::int64_t unixSeconds) {
+    std::int64_t days = unixSeconds / 86400;
+    std::int64_t secs = unixSeconds % 86400;
+    if (secs < 0) {
+        secs += 86400;
+        --days;
+    }
+    const std::int64_t z = days + 719468;
+    const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    const std::int64_t doe = z - era * 146097;
+    const std::int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const std::int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const std::int64_t mp = (5 * doy + 2) / 153;
+    const std::int64_t day = doy - (153 * mp + 2) / 5 + 1;
+    const std::int64_t month = mp < 10 ? mp + 3 : mp - 9;
+    const std::int64_t year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%04lld-%02lld-%02lld %02lld:%02lld:%02lld",
+                  static_cast<long long>(year), static_cast<long long>(month),
+                  static_cast<long long>(day), static_cast<long long>(secs / 3600),
+                  static_cast<long long>(secs % 3600 / 60), static_cast<long long>(secs % 60));
+    return buffer;
 }
 
 std::string statusText(const Session& session) {
@@ -60,7 +87,8 @@ std::string renderHistory(const Session& session, std::size_t height, std::size_
             if (row == 0) left = "No versions yet.";
         } else if (pos < count) {
             left = (pos == selectedPos ? "> " : "  ") + std::string("Version ") +
-                   std::to_string(count - pos);
+                   std::to_string(count - pos) + "  " +
+                   formatUtc(history.at(count - 1 - pos).unixSeconds);
         }
         out += padded(left, leftWidth);
         out += '|';
