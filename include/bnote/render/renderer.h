@@ -3,14 +3,14 @@
 
 #include <string>
 
-#include "bnote/editor/text_buffer.h"
+#include "bnote/editor/layout.h"
 #include "bnote/editor/viewport.h"
 
 namespace bnote {
 
-// Builds the terminal escape sequences that draw the visible part of the buffer
+// Builds the terminal escape sequences that draw the part of the layout the viewport shows,
 // and place the cursor. The viewport must already contain the cursor.
-std::string renderFrame(const TextBuffer& buffer, const Viewport& viewport);
+std::string renderFrame(const Layout& layout, const Viewport& viewport);
 
 } // namespace bnote
 

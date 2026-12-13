@@ -29,6 +29,14 @@ int codePointWidth(char32_t codePoint);
 // Terminal columns used by the first `codePoints` characters of the text.
 std::size_t displayWidth(std::string_view text, std::size_t codePoints);
 
+// How many leading characters fit within `cells` terminal columns. A wide character
+// that would straddle the limit is not counted.
+std::size_t codePointsWithinWidth(std::string_view text, std::size_t cells);
+
+// The part of the text that occupies terminal columns [fromCell, fromCell + maxCells).
+// Characters only partly inside that range are left out.
+std::string displaySlice(std::string_view text, std::size_t fromCell, std::size_t maxCells);
+
 } // namespace bnote
 
 #endif // BNOTE_TEXT_UTF8_H

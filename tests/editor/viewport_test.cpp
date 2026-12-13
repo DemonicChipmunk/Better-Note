@@ -1,82 +1,85 @@
 #include <gtest/gtest.h>
 
-#include <cstddef>
-
-#include "bnote/editor/text_buffer.h"
 #include "bnote/editor/viewport.h"
 
-namespace {
-
-using bnote::TextBuffer;
 using bnote::Viewport;
 
-// Builds a buffer with `lines` empty lines and moves the cursor to `row`.
-TextBuffer bufferWithCursorAt(std::size_t lines, std::size_t row) {
-    TextBuffer buffer;
-    for (std::size_t i = 1; i < lines; ++i) {
-        buffer.newline();
-    }
-    while (buffer.row() > row) {
-        buffer.moveUp();
-    }
-    return buffer;
-}
-
-} // namespace
-
-TEST(ViewportTest, StartsAtTopOfDocumentWithGivenHeight) {
-    Viewport viewport(10);
+TEST(ViewportTest, StartsAtTopLeftWithGivenSize) {
+    Viewport viewport(10, 40);
 
     EXPECT_EQ(viewport.top(), 0u);
+    EXPECT_EQ(viewport.left(), 0u);
     EXPECT_EQ(viewport.height(), 10u);
+    EXPECT_EQ(viewport.width(), 40u);
 }
 
-TEST(ViewportTest, CursorInsideWindowDoesNotScroll) {
-    Viewport viewport(3);
-    viewport.scrollToCursor(bufferWithCursorAt(10, 2));
+TEST(ViewportTest, PositionInsideWindowDoesNotScroll) {
+    Viewport viewport(3, 10);
+    viewport.scrollTo(2, 5);
 
     EXPECT_EQ(viewport.top(), 0u);
+    EXPECT_EQ(viewport.left(), 0u);
 }
 
-TEST(ViewportTest, CursorJustBelowWindowScrollsDownByOneLine) {
-    Viewport viewport(3);
-    viewport.scrollToCursor(bufferWithCursorAt(10, 3));
+TEST(ViewportTest, RowJustBelowWindowScrollsDownByOneRow) {
+    Viewport viewport(3, 10);
+    viewport.scrollTo(3, 0);
 
     EXPECT_EQ(viewport.top(), 1u);
 }
 
-TEST(ViewportTest, CursorFarBelowWindowLandsOnLastVisibleRow) {
-    Viewport viewport(3);
-    viewport.scrollToCursor(bufferWithCursorAt(10, 7));
+TEST(ViewportTest, RowFarBelowWindowLandsOnLastVisibleRow) {
+    Viewport viewport(3, 10);
+    viewport.scrollTo(7, 0);
 
     EXPECT_EQ(viewport.top(), 5u);
 }
 
-TEST(ViewportTest, CursorAboveWindowScrollsUpToShowIt) {
-    Viewport viewport(3);
-    viewport.scrollToCursor(bufferWithCursorAt(10, 9)); // top becomes 7
+TEST(ViewportTest, RowAboveWindowScrollsUpToShowIt) {
+    Viewport viewport(3, 10);
+    viewport.scrollTo(9, 0);
     ASSERT_EQ(viewport.top(), 7u);
 
-    viewport.scrollToCursor(bufferWithCursorAt(10, 4));
+    viewport.scrollTo(4, 0);
 
     EXPECT_EQ(viewport.top(), 4u);
 }
 
-TEST(ViewportTest, ZeroHeightIsTreatedAsOneLine) {
-    Viewport viewport(0);
-    EXPECT_EQ(viewport.height(), 1u);
+TEST(ViewportTest, ColumnJustBeyondRightEdgeScrollsRightByOneCell) {
+    Viewport viewport(3, 5);
+    viewport.scrollTo(0, 5);
 
-    viewport.setHeight(0);
-    EXPECT_EQ(viewport.height(), 1u);
+    EXPECT_EQ(viewport.left(), 1u);
 }
 
-TEST(ViewportTest, ShrinkingHeightAndRescrollingKeepsCursorVisible) {
-    Viewport viewport(10);
-    viewport.scrollToCursor(bufferWithCursorAt(10, 4));
+TEST(ViewportTest, ColumnLeftOfWindowScrollsLeftToShowIt) {
+    Viewport viewport(3, 5);
+    viewport.scrollTo(0, 9);
+    ASSERT_EQ(viewport.left(), 5u);
+
+    viewport.scrollTo(0, 2);
+
+    EXPECT_EQ(viewport.left(), 2u);
+}
+
+TEST(ViewportTest, ZeroSizeIsTreatedAsOneCell) {
+    Viewport viewport(0, 0);
+
+    EXPECT_EQ(viewport.height(), 1u);
+    EXPECT_EQ(viewport.width(), 1u);
+
+    viewport.setSize(0, 0);
+    EXPECT_EQ(viewport.height(), 1u);
+    EXPECT_EQ(viewport.width(), 1u);
+}
+
+TEST(ViewportTest, ShrinkingHeightAndRescrollingKeepsRowVisible) {
+    Viewport viewport(10, 10);
+    viewport.scrollTo(4, 0);
     ASSERT_EQ(viewport.top(), 0u);
 
-    viewport.setHeight(2);
-    viewport.scrollToCursor(bufferWithCursorAt(10, 4));
+    viewport.setSize(2, 10);
+    viewport.scrollTo(4, 0);
 
     EXPECT_EQ(viewport.top(), 3u);
 }

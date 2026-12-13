@@ -26,14 +26,14 @@ void typeLines(Editor& editor, int lines) {
 
 TEST(EditorScrollingTest, ViewportStartsAtTopOfDocument) {
     Editor editor;
-    editor.setViewHeight(3);
+    editor.setViewSize(3, 80);
 
     EXPECT_EQ(editor.viewport().top(), 0u);
 }
 
 TEST(EditorScrollingTest, TypingPastWindowHeightScrollsToKeepCursorVisible) {
     Editor editor;
-    editor.setViewHeight(3);
+    editor.setViewSize(3, 80);
     typeLines(editor, 5); // cursor on row 4
 
     EXPECT_EQ(editor.viewport().top(), 2u);
@@ -42,7 +42,7 @@ TEST(EditorScrollingTest, TypingPastWindowHeightScrollsToKeepCursorVisible) {
 
 TEST(EditorScrollingTest, ArrowUpScrollsBackWhenCursorLeavesTopOfWindow) {
     Editor editor;
-    editor.setViewHeight(3);
+    editor.setViewSize(3, 80);
     typeLines(editor, 5);
     ASSERT_EQ(editor.viewport().top(), 2u);
 
@@ -56,18 +56,18 @@ TEST(EditorScrollingTest, ArrowUpScrollsBackWhenCursorLeavesTopOfWindow) {
 
 TEST(EditorScrollingTest, ShrinkingWindowKeepsCursorVisible) {
     Editor editor;
-    editor.setViewHeight(10);
+    editor.setViewSize(10, 80);
     typeLines(editor, 5); // cursor on row 4
     ASSERT_EQ(editor.viewport().top(), 0u);
 
-    editor.setViewHeight(2);
+    editor.setViewSize(2, 80);
 
     EXPECT_EQ(editor.viewport().top(), 3u);
 }
 
 TEST(EditorScrollingTest, DocumentShorterThanWindowNeverScrolls) {
     Editor editor;
-    editor.setViewHeight(10);
+    editor.setViewSize(10, 80);
     typeLines(editor, 3);
 
     EXPECT_EQ(editor.viewport().top(), 0u);

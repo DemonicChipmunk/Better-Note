@@ -113,6 +113,10 @@ TEST(KeyDecoderTest, EncodedSurrogateIsUnknown) {
     EXPECT_EQ(decodeAll("\xED\xA0\x80"), (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}}));
 }
 
+TEST(KeyDecoderTest, CtrlWTogglesWrap) {
+    EXPECT_EQ(decodeAll("\x17"), (std::vector<KeyEvent>{{KeyType::ToggleWrap, '\0'}}));
+}
+
 TEST(KeyDecoderTest, UnsupportedCsiSequenceIsUnknownAndDecoderResets) {
     EXPECT_EQ(decodeAll("\x1b[3~x"),
               (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}, {KeyType::Char, 'x'}}));

@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "bnote/editor/layout.h"
 #include "bnote/editor/text_buffer.h"
 #include "bnote/editor/viewport.h"
 #include "bnote/render/renderer.h"
@@ -9,9 +10,10 @@
 
 namespace {
 
+using bnote::CursorPosition;
+using bnote::Layout;
 using bnote::TextBuffer;
 using bnote::Viewport;
-using bnote::renderFrame;
 
 void typeText(TextBuffer& buffer, const std::string& text) {
     for (char32_t cp : bnote::toCodePoints(text)) {
@@ -19,10 +21,34 @@ void typeText(TextBuffer& buffer, const std::string& text) {
     }
 }
 
+// Lays out and scrolls the buffer the way the editor does, then renders it.
+std::string render(const TextBuffer& buffer, std::size_t height, std::size_t width,
+                   bool wrap = true) {
+    const Layout layout(buffer, width, wrap);
+    Viewport viewport(height, width);
+    const CursorPosition cursor = layout.cursor();
+    viewport.scrollTo(cursor.visualRow, wrap ? 0 : cursor.column);
+    return bnote::renderFrame(layout, viewport);
+}
+
+// Builds a buffer with the given lines; the cursor ends on the last line.
+TextBuffer linesBuffer(std::initializer_list<const char*> lines) {
+    TextBuffer buffer;
+    bool first = true;
+    for (const char* line : lines) {
+        if (!first) {
+            buffer.newline();
+        }
+        typeText(buffer, line);
+        first = false;
+    }
+    return buffer;
+}
+
 } // namespace
 
 TEST(RendererTest, FrameStartsByMovingToTopLeftAndHidesCursorWhileDrawing) {
-    const std::string frame = renderFrame(TextBuffer{}, Viewport(24));
+    const std::string frame = render(TextBuffer{}, 24, 80);
 
     EXPECT_EQ(frame.rfind("\x1b[?25l\x1b[H", 0), 0u);
 }
@@ -30,7 +56,7 @@ TEST(RendererTest, FrameStartsByMovingToTopLeftAndHidesCursorWhileDrawing) {
 TEST(RendererTest, FrameEndsByPositioningAndShowingCursor) {
     TextBuffer buffer;
     typeText(buffer, "abc");
-    const std::string frame = renderFrame(buffer, Viewport(24));
+    const std::string frame = render(buffer, 24, 80);
 
     const std::string suffix = "\x1b[1;4H\x1b[?25h";
     ASSERT_GE(frame.size(), suffix.size());
@@ -38,101 +64,75 @@ TEST(RendererTest, FrameEndsByPositioningAndShowingCursor) {
 }
 
 TEST(RendererTest, LinesAreWrittenWithClearToEndOfLineAndCrLfBetween) {
-    TextBuffer buffer;
-    typeText(buffer, "hello");
-    buffer.newline();
-    typeText(buffer, "world");
+    const TextBuffer buffer = linesBuffer({"hello", "world"});
 
-    const std::string frame = renderFrame(buffer, Viewport(24));
-
-    EXPECT_NE(frame.find("hello\x1b[K\r\nworld\x1b[K"), std::string::npos);
+    EXPECT_NE(render(buffer, 24, 80).find("hello\x1b[K\r\nworld\x1b[K"), std::string::npos);
 }
 
 TEST(RendererTest, CursorIsPlacedAtOneBasedRowAndColumn) {
-    TextBuffer buffer;
-    typeText(buffer, "ab");
-    buffer.newline();
-    typeText(buffer, "cd");
+    TextBuffer buffer = linesBuffer({"ab", "cd"});
     buffer.moveLeft();
 
-    const std::string frame = renderFrame(buffer, Viewport(24));
-
-    EXPECT_NE(frame.find("\x1b[2;2H"), std::string::npos);
+    EXPECT_NE(render(buffer, 24, 80).find("\x1b[2;2H"), std::string::npos);
 }
 
 TEST(RendererTest, EmptyBufferPlacesCursorAtTopLeft) {
-    const std::string frame = renderFrame(TextBuffer{}, Viewport(24));
+    EXPECT_NE(render(TextBuffer{}, 24, 80).find("\x1b[1;1H"), std::string::npos);
+}
 
-    EXPECT_NE(frame.find("\x1b[1;1H"), std::string::npos);
+TEST(RendererTest, OnlyRowsInsideViewportAreDrawn) {
+    const TextBuffer buffer = linesBuffer({"a", "b", "c", "d", "e"}); // cursor on row 4
+
+    const std::string frame = render(buffer, 2, 80); // shows rows 3 and 4
+
+    EXPECT_NE(frame.find("d\x1b[K\r\ne\x1b[K"), std::string::npos);
+    EXPECT_EQ(frame.find("a\x1b[K"), std::string::npos);
+    EXPECT_EQ(frame.find("c\x1b[K"), std::string::npos);
+    EXPECT_NE(frame.find("\x1b[2;2H\x1b[?25h"), std::string::npos);
+}
+
+TEST(RendererTest, RowsBelowTheTextAreDrawnBlank) {
+    const TextBuffer buffer = linesBuffer({"hello"});
+
+    EXPECT_NE(render(buffer, 3, 80).find("hello\x1b[K\r\n\x1b[K\r\n\x1b[K"), std::string::npos);
 }
 
 TEST(RendererTest, MultiByteTextIsWrittenUnchanged) {
     TextBuffer buffer;
     typeText(buffer, "\xC3\xA9\xE4\xB8\xAD");
 
-    const std::string frame = renderFrame(buffer, Viewport(24));
-
-    EXPECT_NE(frame.find("\xC3\xA9\xE4\xB8\xAD\x1b[K"), std::string::npos);
+    EXPECT_NE(render(buffer, 24, 80).find("\xC3\xA9\xE4\xB8\xAD\x1b[K"), std::string::npos);
 }
 
 TEST(RendererTest, WideCharacterAdvancesCursorByItsDisplayWidth) {
     TextBuffer buffer;
     typeText(buffer, "\xE4\xB8\xAD"); // 中 is two columns wide
 
-    const std::string frame = renderFrame(buffer, Viewport(24));
-
-    EXPECT_NE(frame.find("\x1b[1;3H\x1b[?25h"), std::string::npos);
+    EXPECT_NE(render(buffer, 24, 80).find("\x1b[1;3H\x1b[?25h"), std::string::npos);
 }
 
 TEST(RendererTest, CombiningMarkDoesNotAdvanceCursor) {
     TextBuffer buffer;
     typeText(buffer, "e\xCC\x81"); // e followed by combining acute accent
 
-    const std::string frame = renderFrame(buffer, Viewport(24));
-
-    EXPECT_NE(frame.find("\x1b[1;2H\x1b[?25h"), std::string::npos);
+    EXPECT_NE(render(buffer, 24, 80).find("\x1b[1;2H\x1b[?25h"), std::string::npos);
 }
 
-TEST(RendererTest, OnlyLinesInsideViewportAreDrawn) {
-    TextBuffer buffer;
-    for (const char* line : {"a", "b", "c", "d", "e"}) {
-        typeText(buffer, line);
-        if (std::string(line) != "e") {
-            buffer.newline();
-        }
-    }
-    Viewport viewport(2);
-    viewport.scrollToCursor(buffer); // cursor on row 4 -> shows rows 3 and 4
+TEST(RendererTest, WrappedLongLineContinuesOnNextScreenRow) {
+    const TextBuffer buffer = linesBuffer({"abcdefgh"});
 
-    const std::string frame = renderFrame(buffer, viewport);
+    const std::string frame = render(buffer, 3, 5);
 
-    EXPECT_NE(frame.find("d\x1b[K\r\ne\x1b[K"), std::string::npos);
-    EXPECT_EQ(frame.find("a\x1b[K"), std::string::npos);
-    EXPECT_EQ(frame.find("c\x1b[K"), std::string::npos);
+    EXPECT_NE(frame.find("abcde\x1b[K\r\nfgh\x1b[K"), std::string::npos);
+    EXPECT_NE(frame.find("\x1b[2;4H\x1b[?25h"), std::string::npos);
 }
 
-TEST(RendererTest, CursorIsPlacedRelativeToViewportTop) {
-    TextBuffer buffer;
-    for (const char* line : {"a", "b", "c", "d", "e"}) {
-        typeText(buffer, line);
-        if (std::string(line) != "e") {
-            buffer.newline();
-        }
-    }
-    Viewport viewport(2);
-    viewport.scrollToCursor(buffer);
+TEST(RendererTest, UnwrappedLongLineIsScrolledSidewaysToCursor) {
+    const TextBuffer buffer = linesBuffer({"abcdefghij"}); // cursor at the end
 
-    const std::string frame = renderFrame(buffer, viewport);
+    const std::string frame = render(buffer, 2, 5, false);
 
-    // Cursor is on buffer row 4, which is the second visible row; column 1 after "e".
-    EXPECT_NE(frame.find("\x1b[2;2H\x1b[?25h"), std::string::npos);
-}
-
-TEST(RendererTest, RowsBelowTheTextAreDrawnBlank) {
-    TextBuffer buffer;
-    typeText(buffer, "hello");
-
-    const std::string frame = renderFrame(buffer, Viewport(3));
-
-    EXPECT_NE(frame.find("hello\x1b[K\r\n\x1b[K\r\n\x1b[K"), std::string::npos);
+    EXPECT_NE(frame.find("ghij\x1b[K"), std::string::npos);
+    EXPECT_EQ(frame.find("abcdef"), std::string::npos);
+    EXPECT_NE(frame.find("\x1b[1;5H\x1b[?25h"), std::string::npos);
 }

@@ -71,4 +71,9 @@ void TextBuffer::moveDown() {
     }
 }
 
+void TextBuffer::moveTo(std::size_t row, std::size_t col) {
+    row_ = std::min(row, lines_.size() - 1);
+    col_ = std::min(col, codePointCount(lines_[row_]));
+}
+
 } // namespace bnote

@@ -12,8 +12,12 @@ write, and use the arrow keys to move the cursor.
 | Printable keys | Insert text at the cursor       |
 | Enter          | Start a new line               |
 | Backspace      | Delete the character before the cursor |
-| Arrow keys     | Move the cursor                 |
+| Arrow keys     | Move the cursor (Up/Down move by screen row when wrapping) |
+| Ctrl+W         | Turn line wrapping on or off    |
 | Ctrl+Q         | Quit                            |
+
+Long lines wrap at the window width by default. With wrapping off, each line
+stays on one row, and the view scrolls sideways to follow the cursor.
 
 Text is stored and saved as UTF-8, so accented letters, CJK characters, and
 emoji can be typed. The cursor moves one character at a time, and wide

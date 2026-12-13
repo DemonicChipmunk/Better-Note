@@ -217,6 +217,21 @@ TEST(TextBufferTest, ColumnClampsToCharacterCountOnShorterLine) {
     EXPECT_EQ(buffer.col(), 2u);
 }
 
+TEST(TextBufferTest, MoveToPlacesCursorAndClampsToBuffer) {
+    TextBuffer buffer;
+    typeText(buffer, "ab");
+    buffer.newline();
+    typeText(buffer, "cdef");
+
+    buffer.moveTo(0, 10);
+    EXPECT_EQ(buffer.row(), 0u);
+    EXPECT_EQ(buffer.col(), 2u);
+
+    buffer.moveTo(7, 0);
+    EXPECT_EQ(buffer.row(), 1u);
+    EXPECT_EQ(buffer.col(), 0u);
+}
+
 TEST(TextBufferTest, MoveUpOnFirstLineAndDownOnLastLineDoNothing) {
     TextBuffer buffer;
     typeText(buffer, "ab");

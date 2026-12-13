@@ -30,19 +30,20 @@ int runEditor() {
     bnote::Editor editor;
     bnote::KeyDecoder decoder;
 
-    editor.setViewHeight(terminal.size().rows);
-    terminal.write(bnote::renderFrame(editor.buffer(), editor.viewport()));
+    editor.setViewSize(terminal.size().rows, terminal.size().cols);
+    terminal.write(bnote::renderFrame(editor.layout(), editor.viewport()));
     while (editor.running()) {
         const auto byte = terminal.readByte();
         if (!byte) {
             break; // input closed
         }
         // Re-read the window size on every key so resizing the console takes effect.
-        editor.setViewHeight(terminal.size().rows);
+        const bnote::ScreenSize screen = terminal.size();
+        editor.setViewSize(screen.rows, screen.cols);
         for (const auto& event : decoder.feed(*byte)) {
             editor.handle(event);
         }
-        terminal.write(bnote::renderFrame(editor.buffer(), editor.viewport()));
+        terminal.write(bnote::renderFrame(editor.layout(), editor.viewport()));
     }
     return 0;
 }

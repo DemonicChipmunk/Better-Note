@@ -4,22 +4,56 @@ namespace bnote {
 
 void Editor::handle(const KeyEvent& event) {
     switch (event.type) {
-    case KeyType::Char:      buffer_.insert(event.ch); break;
-    case KeyType::Enter:     buffer_.newline(); break;
-    case KeyType::Backspace: buffer_.backspace(); break;
-    case KeyType::Up:        buffer_.moveUp(); break;
-    case KeyType::Down:      buffer_.moveDown(); break;
-    case KeyType::Left:      buffer_.moveLeft(); break;
-    case KeyType::Right:     buffer_.moveRight(); break;
-    case KeyType::Quit:      running_ = false; break;
-    case KeyType::Unknown:   break;
+    case KeyType::Char:       buffer_.insert(event.ch); break;
+    case KeyType::Enter:      buffer_.newline(); break;
+    case KeyType::Backspace:  buffer_.backspace(); break;
+    case KeyType::Up:         moveVertically(true); break;
+    case KeyType::Down:       moveVertically(false); break;
+    case KeyType::Left:       buffer_.moveLeft(); break;
+    case KeyType::Right:      buffer_.moveRight(); break;
+    case KeyType::Quit:       running_ = false; break;
+    case KeyType::ToggleWrap: wrap_ = !wrap_; break;
+    case KeyType::Unknown:    break;
     }
-    viewport_.scrollToCursor(buffer_);
+    updateView();
 }
 
-void Editor::setViewHeight(std::size_t rows) {
-    viewport_.setHeight(rows);
-    viewport_.scrollToCursor(buffer_);
+void Editor::setViewSize(std::size_t rows, std::size_t cols) {
+    viewport_.setSize(rows, cols);
+    updateView();
+}
+
+Layout Editor::layout() const {
+    return Layout(buffer_, viewport_.width(), wrap_);
+}
+
+void Editor::moveVertically(bool up) {
+    if (!wrap_) {
+        // Without wrapping, a row is a line of the buffer.
+        if (up) {
+            buffer_.moveUp();
+        } else {
+            buffer_.moveDown();
+        }
+        return;
+    }
+
+    // With wrapping, move one screen row at a time, keeping the cell column where possible.
+    const Layout current = layout();
+    const CursorPosition cursor = current.cursor();
+    const std::size_t lastRow = current.rows().size() - 1;
+    if ((up && cursor.visualRow == 0) || (!up && cursor.visualRow >= lastRow)) {
+        return;
+    }
+    const std::size_t target = up ? cursor.visualRow - 1 : cursor.visualRow + 1;
+    const BufferPosition position = current.positionAt(target, cursor.column);
+    buffer_.moveTo(position.row, position.col);
+}
+
+void Editor::updateView() {
+    const CursorPosition cursor = layout().cursor();
+    // Wrapped rows always fit the width, so only unwrapped text scrolls sideways.
+    viewport_.scrollTo(cursor.visualRow, wrap_ ? 0 : cursor.column);
 }
 
 } // namespace bnote

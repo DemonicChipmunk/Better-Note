@@ -6,6 +6,7 @@ namespace {
 
 constexpr char kEscape = '\x1b';
 constexpr char kCtrlQ = '\x11';
+constexpr char kCtrlW = '\x17';
 constexpr char kBackspace = '\x08';
 constexpr char kDelete = '\x7f';
 
@@ -18,6 +19,9 @@ KeyEvent decodeNormal(char c) {
     }
     if (c == kCtrlQ) {
         return KeyEvent{KeyType::Quit};
+    }
+    if (c == kCtrlW) {
+        return KeyEvent{KeyType::ToggleWrap};
     }
     if (c >= ' ' && c <= '~') {
         return KeyEvent{KeyType::Char, static_cast<char32_t>(c)};

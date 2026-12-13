@@ -60,6 +60,19 @@ TEST(Utf8Test, DisplayWidthOfLeadingCodePoints) {
     EXPECT_EQ(displayWidth(text, 3), 4u);
 }
 
+TEST(Utf8Test, CodePointsWithinWidthStopsBeforeCharacterThatDoesNotFit) {
+    EXPECT_EQ(bnote::codePointsWithinWidth("ab\xE4\xB8\xAD", 2), 2u);
+    EXPECT_EQ(bnote::codePointsWithinWidth("ab\xE4\xB8\xAD", 3), 2u);
+    EXPECT_EQ(bnote::codePointsWithinWidth("ab\xE4\xB8\xAD", 4), 3u);
+    EXPECT_EQ(bnote::codePointsWithinWidth("abc", 99), 3u);
+}
+
+TEST(Utf8Test, DisplaySliceKeepsCellsInsideRange) {
+    EXPECT_EQ(bnote::displaySlice("abcdefghij", 6, 5), "ghij");
+    EXPECT_EQ(bnote::displaySlice("abc", 0, 10), "abc");
+    EXPECT_EQ(bnote::displaySlice("abc", 5, 2), "");
+}
+
 TEST(Utf8Test, CombiningSequenceCountsAsOneColumn) {
     const std::string text = "e\xCC\x81"; // e + combining acute accent
     EXPECT_EQ(displayWidth(text, 2), 1u);

@@ -122,4 +122,35 @@ std::size_t displayWidth(std::string_view text, std::size_t codePoints) {
     return width;
 }
 
+std::size_t codePointsWithinWidth(std::string_view text, std::size_t cells) {
+    std::size_t count = 0;
+    std::size_t used = 0;
+    for (char32_t cp : toCodePoints(text)) {
+        const auto width = static_cast<std::size_t>(codePointWidth(cp));
+        if (used + width > cells) {
+            break;
+        }
+        used += width;
+        ++count;
+    }
+    return count;
+}
+
+std::string displaySlice(std::string_view text, std::size_t fromCell, std::size_t maxCells) {
+    const std::size_t toCell = fromCell + maxCells;
+    std::string out;
+    std::size_t cell = 0;
+    for (char32_t cp : toCodePoints(text)) {
+        if (cell >= toCell) {
+            break;
+        }
+        const auto width = static_cast<std::size_t>(codePointWidth(cp));
+        if (cell >= fromCell && cell + width <= toCell) {
+            out += encodeUtf8(cp);
+        }
+        cell += width;
+    }
+    return out;
+}
+
 } // namespace bnote

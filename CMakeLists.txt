@@ -34,6 +34,7 @@ endif()
 add_library(bnote_core STATIC
     src/cli/command_line.cpp
     src/editor/editor.cpp
+    src/editor/layout.cpp
     src/editor/text_buffer.cpp
     src/editor/viewport.cpp
     src/input/key_decoder.cpp
@@ -64,6 +65,8 @@ if(BNOTE_BUILD_TESTS)
         tests/cli/command_line_test.cpp
         tests/editor/editor_scrolling_test.cpp
         tests/editor/editor_test.cpp
+        tests/editor/editor_wrap_test.cpp
+        tests/editor/layout_test.cpp
         tests/editor/text_buffer_test.cpp
         tests/editor/viewport_test.cpp
         tests/input/key_decoder_test.cpp

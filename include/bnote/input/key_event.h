@@ -12,6 +12,7 @@ enum class KeyType {
     Left,
     Right,
     Quit,
+    ToggleWrap,
     Unknown,
 };
 

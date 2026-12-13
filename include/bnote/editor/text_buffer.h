@@ -22,6 +22,9 @@ public:
     void moveUp();
     void moveDown();
 
+    // Places the cursor, clamped to the document.
+    void moveTo(std::size_t row, std::size_t col);
+
     const std::vector<std::string>& lines() const { return lines_; }
     std::size_t row() const { return row_; }
     std::size_t col() const { return col_; }
