@@ -22,6 +22,12 @@ write, and use the arrow keys to move the cursor.
 | Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 
+The bottom two rows of the window are the status bar and the shortcut bar. The
+status bar shows the file name (with `*` when there are unsaved changes) and
+any message or prompt. The shortcut bar lists the keys that work right now, so
+it changes with the mode: editing, naming a file, version history, or the exit
+prompt.
+
 Long lines wrap at the window width by default. With wrapping off, each line
 stays on one row, and the view scrolls sideways to follow the cursor.
 

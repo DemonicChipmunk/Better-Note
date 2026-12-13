@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -471,9 +472,9 @@ TEST_F(SessionTest, CtrlQOnExternalDocumentQuitsOnSecondPressWithoutSaving) {
     EXPECT_EQ(store.files["C:\\work\\out.txt"], "a");
 }
 
-TEST_F(SessionTest, SetScreenSizeGivesEditorAllRowsButTheStatusRow) {
+TEST_F(SessionTest, SetScreenSizeGivesEditorAllRowsButTheStatusAndShortcutRows) {
     session.setScreenSize(10, 20);
-    EXPECT_EQ(session.editor().viewport().height(), 9u);
+    EXPECT_EQ(session.editor().viewport().height(), 8u);
     EXPECT_EQ(session.editor().viewport().width(), 20u);
     type(std::string(25, 'x'));
     const bnote::Layout layout = session.editor().layout();
@@ -650,4 +651,36 @@ TEST_F(SessionTest, FailedClipboardWriteIsReported) {
     press(KeyType::Copy);
     EXPECT_EQ(session.message(), "Could not copy to the clipboard.");
     EXPECT_FALSE(session.quitRequested());
+}
+
+TEST_F(SessionTest, DocumentNameIsUntitledUntilFirstSave) {
+    EXPECT_EQ(session.documentName(), "Untitled");
+    saveAs("notes");
+    EXPECT_EQ(session.documentName(), "notes.bnote");
+}
+
+TEST_F(SessionTest, ShortcutsReflectTheCurrentMode) {
+    auto contains = [](const std::vector<bnote::Shortcut>& list, const bnote::Shortcut& want) {
+        return std::find(list.begin(), list.end(), want) != list.end();
+    };
+    EXPECT_TRUE(contains(session.shortcuts(), {"Ctrl+S", "Save"}));
+
+    type("abc");
+    press(KeyType::ShiftLeft);
+    EXPECT_TRUE(contains(session.shortcuts(), {"Ctrl+C", "Copy"}));
+
+    press(KeyType::Escape);
+    press(KeyType::Save);
+    const std::vector<bnote::Shortcut> prompt = session.shortcuts();
+    ASSERT_EQ(prompt.size(), 2u);
+    EXPECT_EQ(prompt[0].keys, "Enter or Ctrl+S");
+    EXPECT_EQ(prompt[1].keys, "Esc");
+}
+
+TEST_F(SessionTest, ExitPromptShowsItsKeysInTheShortcutList) {
+    type("draft");
+    press(KeyType::Copy);
+    EXPECT_EQ(session.mode(), SessionMode::ConfirmExit);
+    EXPECT_EQ(session.shortcuts().size(), 3u);
+    EXPECT_EQ(session.shortcuts()[0].keys, "S");
 }

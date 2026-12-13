@@ -228,11 +228,12 @@ TEST_F(RendererSessionTest, MessageShownOnBottomRow) {
     press(bnote::KeyType::Save);
     ASSERT_EQ(session.message(), "Saved");
     const std::string frame = draw();
-    const std::size_t lastRow = frame.find("\x1b[10;1HSaved");  // row 10 of 10
-    EXPECT_NE(lastRow, std::string::npos);
+    // Row 9 of 10 is the status row, row 10 the shortcut bar.
+    EXPECT_NE(frame.find("\x1b[9;1H"), std::string::npos);
+    EXPECT_NE(frame.find("|  Saved"), std::string::npos);
 }
 
-TEST_F(RendererSessionTest, EditorAreaIsOneRowShorter) {
+TEST_F(RendererSessionTest, EditorAreaIsTwoRowsShorter) {
     type("hello");
     const std::string frame = draw(5, 20);
     std::size_t breaks = 0;
@@ -240,7 +241,7 @@ TEST_F(RendererSessionTest, EditorAreaIsOneRowShorter) {
          at = frame.find("\r\n", at + 2)) {
         ++breaks;
     }
-    EXPECT_EQ(breaks, 3u);  // 4 editor rows; the 5th screen row is the status row
+    EXPECT_EQ(breaks, 2u);  // 3 editor rows; the status row and shortcut bar follow them
 }
 
 TEST_F(RendererSessionTest, AddedLinesUseGreenEscape) {
@@ -294,8 +295,7 @@ TEST_F(RendererSessionTest, PromptKeepsErrorMessageVisibleOnBottomRow) {
     ASSERT_EQ(session.mode(), bnote::SessionMode::NamePrompt);
     ASSERT_FALSE(session.message().empty());
     const std::string frame = draw(10, 120);
-    const std::string expected =
-        "\x1b[10;1HSave Internally: notes  -  " + session.message();
+    const std::string expected = "Save Internally: notes  -  " + session.message();
     EXPECT_NE(frame.find(expected), std::string::npos);
 }
 
@@ -306,15 +306,16 @@ TEST_F(RendererSessionTest, PromptMessageIsCutToScreenWidth) {
     press(bnote::KeyType::Save);
     type("notes");
     press(bnote::KeyType::Save);
-    const std::string frame = draw(10, 30);
-    const std::string row = "\x1b[10;1H" + std::string("Save Internally: notes  -  A d") + "\x1b[K";
-    EXPECT_NE(frame.find(row), std::string::npos);
+    // At 44 columns the status row is cut partway through the message, and nothing more of it shows.
+    const std::string frame = draw(10, 44);
+    EXPECT_NE(frame.find("Save Internally: notes  -  A"), std::string::npos);
+    EXPECT_EQ(frame.find("document"), std::string::npos);
 }
 
 TEST_F(RendererSessionTest, PromptShowsKeyHintWhenItFits) {
     press(bnote::KeyType::Save);
     type("abc");
-    EXPECT_NE(draw(10, 80).find("Save Internally: abc  (Enter or Ctrl+S to save, Esc to cancel)"),
-              std::string::npos);
-    EXPECT_EQ(draw(10, 40).find("Enter or Ctrl+S"), std::string::npos);
+    // The shortcut bar lists the prompt's keys whole, and drops them when they do not fit.
+    EXPECT_NE(draw(10, 80).find("Enter or Ctrl+S Save   |   Esc Cancel"), std::string::npos);
+    EXPECT_EQ(draw(10, 30).find("Esc Cancel"), std::string::npos);
 }

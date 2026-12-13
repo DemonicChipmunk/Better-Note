@@ -15,8 +15,8 @@ namespace bnote {
 std::string renderFrame(const Layout& layout, const Viewport& viewport);
 
 // Draws the whole screen for a session: the editor (or the version history) in the top
-// screen.rows - 1 rows, and the status row at the bottom (the prompt followed by any message,
-// else the message, else empty).
+// screen.rows - 2 rows, then the status row (file name, then the prompt or message), then
+// the shortcut bar, which lists the keys that work right now.
 std::string renderSession(const Session& session, ScreenSize screen);
 
 } // namespace bnote

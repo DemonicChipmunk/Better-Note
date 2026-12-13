@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "bnote/editor/editor.h"
 #include "bnote/history/version_history.h"
@@ -15,6 +16,16 @@ namespace bnote {
 
 enum class SessionMode { Editing, NamePrompt, History, ConfirmExit };
 enum class SaveTarget { Internal, External };
+
+// One entry of the shortcut bar, e.g. {"Ctrl+S", "Save"}.
+struct Shortcut {
+    std::string keys;
+    std::string action;
+
+    bool operator==(const Shortcut& other) const {
+        return keys == other.keys && action == other.action;
+    }
+};
 
 // One open document: routes keys to the editor, the name prompt, or the
 // version history, and decides when and where the document is saved.
@@ -47,6 +58,12 @@ public:
     const VersionHistory& history() const { return history_; }
     // Index into history() (oldest = 0) of the selected version.
     std::size_t historySelection() const { return selection_; }
+
+    // The keys that work right now, in the order they should be shown.
+    std::vector<Shortcut> shortcuts() const;
+    // The file name the document is saved to, or "Untitled" before its first save.
+    std::string documentName() const;
+    bool hasUnsavedChanges() const;
 
 private:
     void handleEditing(const KeyEvent& event);

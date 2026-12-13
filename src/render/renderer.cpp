@@ -48,19 +48,41 @@ std::string formatUtc(std::int64_t unixSeconds) {
     return buffer;
 }
 
-// The status row text, at most `cols` cells wide. While the name prompt is open it
-// shows the prompt, then any message (errors stay visible), then a key hint if it fits.
-std::string statusText(const Session& session, std::size_t cols) {
+// The status row: the file name (with * when there are unsaved changes), then what is
+// happening now: the name prompt with any error, or the latest message. At most `cols` cells.
+std::string statusLine(const Session& session, std::size_t cols) {
+    std::string text = session.documentName();
+    if (session.hasUnsavedChanges()) text += " *";
+
+    std::string body;
     if (session.mode() == SessionMode::NamePrompt) {
-        const char* title = session.promptTarget() == SaveTarget::Internal
-                                ? "Save Internally: " : "Save Externally: ";
-        std::string text = title + session.prompt();
-        if (!session.message().empty()) text += "  -  " + session.message();
-        const std::string withHint = text + "  (Enter or Ctrl+S to save, Esc to cancel)";
-        if (displayWidth(withHint, codePointCount(withHint)) <= cols) return withHint;
-        return displaySlice(text, 0, cols);
+        body = (session.promptTarget() == SaveTarget::Internal ? "Save Internally: " : "Save Externally: ") +
+               session.prompt();
+        if (!session.message().empty()) body += "  -  " + session.message();
+    } else {
+        body = session.message();
     }
-    return displaySlice(session.message(), 0, cols);
+    if (!body.empty()) text += "  |  " + body;
+    return displaySlice(text, 0, cols);
+}
+
+// The shortcut bar: the keys that work right now, as many whole entries as fit in `cols` cells.
+std::string shortcutBar(const Session& session, std::size_t cols) {
+    std::string bar;
+    for (const Shortcut& shortcut : session.shortcuts()) {
+        const std::string entry = shortcut.keys + " " + shortcut.action;
+        const std::string next = bar.empty() ? entry : bar + "   |   " + entry;
+        if (displayWidth(next, codePointCount(next)) > cols) break;
+        bar = next;
+    }
+    return bar;
+}
+
+// One full-width bar row in reverse video. One cell is left free so the last column of
+// the screen is never written, which some consoles would turn into a scroll.
+std::string barRow(const std::string& text, std::size_t screenCols) {
+    const std::size_t width = screenCols > 1 ? screenCols - 1 : 1;
+    return "\x1b[7m" + padded(text, width) + "\x1b[0m";
 }
 
 // Version list on the left, changes of the selected version on the right,
@@ -139,13 +161,16 @@ std::string renderFrame(const Layout& layout, const Viewport& viewport) {
 }
 
 std::string renderSession(const Session& session, ScreenSize screen) {
-    const std::size_t editorRows = screen.rows > 1 ? screen.rows - 1 : 1;
-    const std::string status = statusText(session, screen.cols);
+    // The bottom two rows are the status row and the shortcut bar; the editor has the rest.
+    const std::size_t editorRows = screen.rows > 2 ? screen.rows - 2 : 1;
+    const std::size_t statusRow = screen.rows > 1 ? screen.rows - 1 : 1;
+    const std::string status = barRow(statusLine(session, screen.cols), screen.cols);
+    const std::string bar = barRow(shortcutBar(session, screen.cols), screen.cols);
 
     std::string frame;
     if (session.mode() == SessionMode::History) {
         frame = "\x1b[?25l\x1b[H" + renderHistory(session, editorRows, screen.cols);
-        frame += "\r\n" + status + "\x1b[K\x1b[J";
+        frame += "\r\n" + status + "\r\n" + bar + "\x1b[K\x1b[J";
         return frame;
     }
 
@@ -163,7 +188,9 @@ std::string renderSession(const Session& session, ScreenSize screen) {
     const std::size_t placeAt = frame.rfind("\x1b[", frame.size() - showCursor.size() - 1);
     const std::string place = frame.substr(placeAt, frame.size() - showCursor.size() - placeAt);
     frame.resize(placeAt);
-    frame += "\x1b[" + std::to_string(screen.rows) + ";1H" + status + "\x1b[K" + place + showCursor;
+    frame += "\x1b[" + std::to_string(statusRow) + ";1H" + status;
+    frame += "\x1b[" + std::to_string(screen.rows) + ";1H" + bar;
+    frame += place + showCursor;
     return frame;
 }
 

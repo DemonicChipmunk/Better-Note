@@ -64,8 +64,47 @@ void Session::handle(const KeyEvent& event) {
 }
 
 void Session::setScreenSize(std::size_t rows, std::size_t cols) {
-    editor_.setViewSize(rows > 1 ? rows - 1 : 1, cols);
+    // The last two rows are the status row and the shortcut bar.
+    editor_.setViewSize(rows > 2 ? rows - 2 : 1, cols);
 }
+
+std::vector<Shortcut> Session::shortcuts() const {
+    switch (mode_) {
+    case SessionMode::Editing: {
+        std::vector<Shortcut> keys{
+            {"Ctrl+S", "Save"},
+            {"F12", "Save as"},
+            {"Ctrl+R", "History"},
+            {"Ctrl+W", editor_.wrapping() ? "Wrap: on" : "Wrap: off"},
+            {"Shift+Arrows", "Select"},
+        };
+        if (editor_.hasSelection()) {
+            keys.push_back({"Ctrl+C", "Copy"});
+            keys.push_back({"Esc", "Clear selection"});
+        } else {
+            keys.push_back({"Ctrl+C", "Exit"});
+        }
+        keys.push_back({"Ctrl+Q", "Quit"});
+        return keys;
+    }
+    case SessionMode::NamePrompt:
+        return {{"Enter or Ctrl+S", "Save"}, {"Esc", "Cancel"}};
+    case SessionMode::History:
+        return {{"Up/Down", "Select version"}, {"r", "Revert"}, {"Esc", "Close history"}};
+    case SessionMode::ConfirmExit:
+        return {{"S", "Save and exit"}, {"D", "Discard and exit"}, {"Esc", "Cancel"}};
+    }
+    return {};
+}
+
+std::string Session::documentName() const {
+    const std::string& path = internalPath_.empty() ? externalPath_ : internalPath_;
+    if (path.empty()) return "Untitled";
+    const std::size_t slash = path.find_last_of("\\/");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+bool Session::hasUnsavedChanges() const { return dirty(); }
 
 void Session::tick() {
     if (internalPath_.empty()) return;  // only named internal documents autosave
@@ -161,7 +200,7 @@ void Session::requestExit() {
         return;
     }
     mode_ = SessionMode::ConfirmExit;
-    message_ = "Unsaved changes. S save and exit, D discard and exit, Esc cancel.";
+    message_ = "Unsaved changes.";
 }
 
 void Session::copySelection() {
