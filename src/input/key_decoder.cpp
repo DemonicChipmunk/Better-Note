@@ -7,6 +7,7 @@ namespace {
 constexpr char kEscape = '\x1b';
 constexpr char kCtrlQ = '\x11';
 constexpr char kCtrlW = '\x17';
+constexpr std::size_t kMaxCsiParams = 16;
 constexpr char kCtrlS = '\x13';
 constexpr char kCtrlR = '\x12';
 constexpr char kBackspace = '\x08';
@@ -65,6 +66,7 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
         if (c == '[') {
             state_ = State::Csi;
             csiParams_.clear();
+            csiOverflow_ = false;
             return {};
         }
         // A lone escape followed by something else: report it, then handle the byte normally.
@@ -78,12 +80,16 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
 
     case State::Csi:
         if (isCsiParameterByte(c)) {
-            csiParams_.push_back(c);
+            if (csiParams_.size() < kMaxCsiParams) {
+                csiParams_.push_back(c);
+            } else {
+                csiOverflow_ = true; // too long to be a sequence we understand
+            }
             return {};
         }
         state_ = State::Normal;
         switch (c) {
-        case '~': return {KeyEvent{csiParams_ == "24" ? KeyType::SaveExternal : KeyType::Unknown}};
+        case '~': return {KeyEvent{!csiOverflow_ && csiParams_ == "24" ? KeyType::SaveExternal : KeyType::Unknown}};
         case 'A': return {KeyEvent{KeyType::Up}};
         case 'B': return {KeyEvent{KeyType::Down}};
         case 'C': return {KeyEvent{KeyType::Right}};

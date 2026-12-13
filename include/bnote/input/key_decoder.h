@@ -23,6 +23,7 @@ private:
     std::vector<KeyEvent> startUtf8(unsigned char lead);
 
     State state_ = State::Normal;
+    bool csiOverflow_ = false; // parameter bytes exceeded the cap
     std::string csiParams_;    // parameter bytes of the CSI sequence being read
     char32_t utf8Value_ = 0;   // code point being assembled
     int utf8Remaining_ = 0;    // continuation bytes still expected

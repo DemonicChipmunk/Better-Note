@@ -13,6 +13,11 @@ void Editor::handle(const KeyEvent& event) {
     case KeyType::Right:      buffer_.moveRight(); break;
     case KeyType::Quit:       running_ = false; break;
     case KeyType::ToggleWrap: wrap_ = !wrap_; break;
+    // Save, History, SaveExternal and Escape are wired up in Task 7/8.
+    case KeyType::Save:
+    case KeyType::History:
+    case KeyType::SaveExternal:
+    case KeyType::Escape:
     case KeyType::Unknown:    break;
     }
     updateView();

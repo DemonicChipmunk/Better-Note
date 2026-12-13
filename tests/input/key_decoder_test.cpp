@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -105,6 +106,12 @@ TEST(KeyDecoderTest, FlushDoesNothingMidCsiSequence) {
     decoder.feed('[');
     EXPECT_TRUE(decoder.flush().empty());
     EXPECT_EQ(decoder.feed('A'), std::vector<KeyEvent>{KeyEvent{KeyType::Up}});
+}
+
+TEST(KeyDecoderTest, OverlongCsiParameterIsUnknownAndDecoderRecovers) {
+    const std::string input = "\x1b[" + std::string(100, '2') + "~a";
+    EXPECT_EQ(decodeAll(input),
+              (std::vector<KeyEvent>{{KeyType::Unknown, '\0'}, {KeyType::Char, 'a'}}));
 }
 
 TEST(KeyDecoderTest, TildeWithOtherParameterIsUnknown) {
