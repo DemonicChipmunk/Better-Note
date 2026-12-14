@@ -27,6 +27,22 @@ std::string trimmed(const std::string& s) {
 
 bool isSeparator(char c) { return c == '\\' || c == '/'; }
 
+// The lines of a version's text, without the newlines. Empty text is one empty line.
+std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t end = text.find('\n', start);
+        if (end == std::string::npos) {
+            lines.push_back(text.substr(start));
+            break;
+        }
+        lines.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    return lines;
+}
+
 // True if `path` ends in ".bnote", ignoring ASCII case.
 bool hasInternalExtension(const std::string& path) {
     const std::string ext = ".bnote";
@@ -119,10 +135,12 @@ std::vector<Shortcut> Session::shortcuts() const {
     case SessionMode::NamePrompt:
         return {{"Enter or F2", "Save"}, {"Esc", "Cancel"}};
     case SessionMode::History:
-        return {{"Up/Down", "Select version"},
-                {"r", "Revert"},
-                {"t", historyWholeText_ ? "Changes only" : "Whole text"},
-                {"Esc", "Close history"}};
+        if (historyPane_ == HistoryPane::Text) {
+            return {{"Up/Down", "Scroll"}, {"Tab", "Versions"}, {"r", "Revert"},
+                    {"t", historyWholeText_ ? "Changes only" : "Whole text"}, {"Esc", "Close"}};
+        }
+        return {{"Up/Down", "Select"}, {"Tab", "Scroll text"}, {"r", "Revert"},
+                {"t", historyWholeText_ ? "Changes only" : "Whole text"}, {"Esc", "Close"}};
     case SessionMode::ConfirmExit:
         return {{"S", "Save and exit"}, {"D", "Discard and exit"}, {"Esc", "Cancel"}};
     case SessionMode::Recovery:
@@ -206,6 +224,8 @@ void Session::handleEditing(const KeyEvent& event) {
             return;
         }
         selection_ = history_.size() - 1;
+        historyPane_ = HistoryPane::Versions;
+        historyScroll_ = 0;
         mode_ = SessionMode::History;
         return;
     case KeyType::Quit:
@@ -528,17 +548,53 @@ void Session::handlePrompt(const KeyEvent& event) {
     }
 }
 
+std::vector<DiffLine> Session::historyLines() const {
+    std::vector<DiffLine> lines;
+    if (selection_ >= history_.size()) return lines;
+    if (historyWholeText_) {
+        for (const std::string& line : splitLines(history_.at(selection_).text)) {
+            lines.push_back(DiffLine{DiffKind::Same, line});
+        }
+        return lines;
+    }
+    for (const DiffLine& line : history_.changesIn(selection_)) {
+        if (line.kind != DiffKind::Same) lines.push_back(line);
+    }
+    return lines;
+}
+
+std::size_t Session::historyMaxScroll() const {
+    const std::size_t total = historyLines().size();
+    const std::size_t shown = editor_.viewport().height();
+    return total > shown ? total - shown : 0;
+}
+
 void Session::handleHistory(const KeyEvent& event) {
     switch (event.type) {
-    case KeyType::Up:  // newer; the screen lists newest first
-        if (selection_ + 1 < history_.size()) ++selection_;
+    case KeyType::Tab:
+        historyPane_ = historyPane_ == HistoryPane::Versions ? HistoryPane::Text : HistoryPane::Versions;
+        message_ = historyPane_ == HistoryPane::Text ? "Scrolling the text." : "Choosing a version.";
+        return;
+    case KeyType::Up:  // newer; the list shows newest first
+        if (historyPane_ == HistoryPane::Text) {
+            if (historyScroll_ > 0) --historyScroll_;
+        } else if (selection_ + 1 < history_.size()) {
+            ++selection_;
+            historyScroll_ = 0;
+        }
         return;
     case KeyType::Down:  // older
-        if (selection_ > 0) --selection_;
+        if (historyPane_ == HistoryPane::Text) {
+            if (historyScroll_ < historyMaxScroll()) ++historyScroll_;
+        } else if (selection_ > 0) {
+            --selection_;
+            historyScroll_ = 0;
+        }
         return;
     case KeyType::Char:
         if (event.ch == U't' || event.ch == U'T') {
             historyWholeText_ = !historyWholeText_;
+            historyScroll_ = 0;
             message_ = historyWholeText_ ? "Showing the whole version." : "Showing only the changes.";
             return;
         }

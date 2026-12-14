@@ -380,6 +380,28 @@ TEST_F(SessionTest, TKeyTogglesWholeTextInHistory) {
     EXPECT_FALSE(session.historyShowsWholeText());
 }
 
+TEST_F(SessionTest, TabFocusesTextColumnAndDownScrollsItWithinItsLimit) {
+    session.setScreenSize(10, 80);  // editor area is 8 rows
+    type("line0");
+    for (int i = 1; i < 20; ++i) {
+        press(KeyType::Enter);
+        type("line" + std::to_string(i));
+    }
+    saveAs("notes");
+    press(KeyType::History);
+    press(KeyType::Char, U't');  // whole text: 20 lines
+    press(KeyType::Tab);
+    EXPECT_EQ(session.historyPane(), bnote::HistoryPane::Text);
+    for (int i = 0; i < 30; ++i) press(KeyType::Down);
+    EXPECT_EQ(session.historyScroll(), 12u);  // 20 lines, 8 shown: the last line is at the bottom
+    EXPECT_EQ(session.historySelection(), 0u);  // the version list is unchanged
+    press(KeyType::Up);
+    EXPECT_EQ(session.historyScroll(), 11u);
+    press(KeyType::Tab);
+    press(KeyType::Down);  // back on the list, Down selects an older version (there is none)
+    EXPECT_EQ(session.historyScroll(), 11u);
+}
+
 TEST_F(SessionTest, HistoryKeysNeverReachTheEditor) {
     type("a");
     saveAs("notes");

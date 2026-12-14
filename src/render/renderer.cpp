@@ -110,22 +110,6 @@ std::string renderOpenPicker(const Session& session, std::size_t height, std::si
     return out;
 }
 
-// The lines of a version's text, without the newlines. Empty text is one empty line.
-std::vector<std::string> splitLines(const std::string& text) {
-    std::vector<std::string> lines;
-    std::size_t start = 0;
-    while (true) {
-        const std::size_t end = text.find('\n', start);
-        if (end == std::string::npos) {
-            lines.push_back(text.substr(start));
-            break;
-        }
-        lines.push_back(text.substr(start, end - start));
-        start = end + 1;
-    }
-    return lines;
-}
-
 std::string renderHistory(const Session& session, std::size_t height, std::size_t cols) {
     const VersionHistory& history = session.history();
     const std::size_t count = history.size();
@@ -137,17 +121,10 @@ std::string renderHistory(const Session& session, std::size_t height, std::size_
     const std::size_t selectedPos = hasSelection ? count - 1 - session.historySelection() : 0;
     const std::size_t listTop = selectedPos >= height ? selectedPos - height + 1 : 0;
 
-    // The right side lists either the changed lines or every line of the selected version.
-    std::vector<DiffLine> changes;
-    if (hasSelection && session.historyShowsWholeText()) {
-        for (const std::string& line : splitLines(history.at(session.historySelection()).text)) {
-            changes.push_back(DiffLine{DiffKind::Same, line});
-        }
-    } else if (hasSelection) {
-        for (const DiffLine& line : history.changesIn(session.historySelection())) {
-            if (line.kind != DiffKind::Same) changes.push_back(line);
-        }
-    }
+    // The text column: the selected version's changes or whole text, scrolled as the session says.
+    const std::vector<DiffLine> changes = hasSelection ? session.historyLines() : std::vector<DiffLine>{};
+    const std::size_t maxScroll = changes.size() > height ? changes.size() - height : 0;
+    const std::size_t top = std::min(session.historyScroll(), maxScroll);
 
     std::string out;
     for (std::size_t row = 0; row < height; ++row) {
@@ -165,8 +142,8 @@ std::string renderHistory(const Session& session, std::size_t height, std::size_
         out += padded(left, leftWidth);
         out += '|';
 
-        if (row < changes.size() && rightWidth > 0) {
-            const DiffLine& line = changes[row];
+        if (top + row < changes.size() && rightWidth > 0) {
+            const DiffLine& line = changes[top + row];
             if (line.kind == DiffKind::Same) {
                 out += displaySlice(line.text, 0, rightWidth);
             } else {

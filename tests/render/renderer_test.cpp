@@ -310,7 +310,28 @@ TEST_F(RendererSessionTest, WholeTextViewShowsUnchangedLinesToo) {
     EXPECT_EQ(draw().find("|keep"), std::string::npos);  // changes only: keep is unchanged
     press(bnote::KeyType::Char, U't');
     EXPECT_NE(draw().find("|keep"), std::string::npos);
-    EXPECT_NE(draw().find("Changes only"), std::string::npos);
+    EXPECT_NE(draw(10, 80).find("Changes only"), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, TextColumnScrollsOnItsOwnWithoutMovingTheList) {
+    session.setScreenSize(10, 60);
+    type("line0");
+    for (int i = 1; i < 20; ++i) {
+        press(bnote::KeyType::Enter);
+        type("line" + std::to_string(i));
+    }
+    press(bnote::KeyType::Save);
+    type("scrolltest");
+    press(bnote::KeyType::Enter);
+    press(bnote::KeyType::History);
+    press(bnote::KeyType::Char, U't');
+    EXPECT_NE(draw().find("|line0"), std::string::npos);
+    press(bnote::KeyType::Tab);
+    for (int i = 0; i < 12; ++i) press(bnote::KeyType::Down);
+    const std::string frame = draw();
+    EXPECT_NE(frame.find("|line12"), std::string::npos);
+    EXPECT_EQ(frame.find("|line0\r"), std::string::npos);
+    EXPECT_NE(frame.find("> Version 1"), std::string::npos);  // the list still shows its selection
 }
 
 TEST_F(RendererSessionTest, HistoryRowShowsVersionTimeInUtc) {

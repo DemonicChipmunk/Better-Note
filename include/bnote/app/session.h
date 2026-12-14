@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "bnote/editor/editor.h"
+#include "bnote/history/line_diff.h"
 #include "bnote/history/version_history.h"
 #include "bnote/input/key_event.h"
 #include "bnote/storage/autosave_policy.h"
@@ -16,6 +17,9 @@
 namespace bnote {
 
 enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery, Open, Find };
+
+// The two columns of the history screen. Up/Down act on the focused one.
+enum class HistoryPane { Versions, Text };
 enum class SaveTarget { Internal, External };
 
 // Text left behind by a session that closed without saving it, found at launch.
@@ -72,6 +76,11 @@ public:
     std::size_t historySelection() const { return selection_; }
     // True when the history shows the whole selected version rather than only its changes.
     bool historyShowsWholeText() const { return historyWholeText_; }
+    HistoryPane historyPane() const { return historyPane_; }
+    // First line of the text column that is shown.
+    std::size_t historyScroll() const { return historyScroll_; }
+    // The lines of the text column: the whole selected version, or only its changed lines.
+    std::vector<DiffLine> historyLines() const;
 
     // Called when the console is closing: writes unsaved changes to a named document.
     // Unnamed documents are left alone (they have no file to write to yet).
@@ -149,6 +158,10 @@ private:
 
     SessionMode mode_ = SessionMode::Editing;
     bool historyWholeText_ = false;  // history view: whole version (true) or changes only
+    HistoryPane historyPane_ = HistoryPane::Versions;
+    std::size_t historyScroll_ = 0;
+    // The furthest the text column can scroll, so its last line is at the bottom.
+    std::size_t historyMaxScroll() const;
     SaveTarget promptTarget_ = SaveTarget::Internal;
     std::string prompt_;
     std::string message_;

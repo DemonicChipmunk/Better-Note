@@ -22,7 +22,7 @@ write, and use the arrow keys to move the cursor.
 | Ctrl+W         | Turn line wrapping on or off    |
 | F2             | Save (a new document asks for a name first); Ctrl+S also works where the terminal passes it on |
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
-| Ctrl+R         | Open version history (Up/Down select, `r` reverts, `t` switches between the changes and the whole version, Esc closes) |
+| Ctrl+R         | Open version history: Tab moves between the version list and the text, Up/Down select a version or scroll the text, `r` reverts, `t` switches between the changes and the whole version, Esc closes |
 | Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |
 | Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
