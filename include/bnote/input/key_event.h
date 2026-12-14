@@ -23,6 +23,14 @@ enum class KeyType {
     ShiftLeft,
     ShiftRight,
     Find,       // Ctrl+F: search the document
+    Home,       // start of the line
+    End,        // end of the line
+    ShiftHome,  // Shift with Home/End: extend the selection to the line start/end
+    ShiftEnd,
+    WordLeft,   // Ctrl with Left/Right: move by word
+    WordRight,
+    ShiftWordLeft,  // Ctrl+Shift with Left/Right: extend the selection by word
+    ShiftWordRight,
     Unknown,
 };
 

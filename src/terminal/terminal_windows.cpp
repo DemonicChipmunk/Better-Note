@@ -16,22 +16,38 @@ constexpr const char* kEnterAlternateScreen = "\x1b[?1049h";
 constexpr const char* kLeaveAlternateScreen = "\x1b[?1049l\x1b[?25h";
 
 // Maps the second byte of a Windows extended key code to the ANSI sequence used on other
-// platforms. Arrow keys held with Shift use the xterm form "ESC [ 1 ; 2 <letter>".
-const char* arrowSequence(wint_t code, bool shifted) {
+// platforms. Modified cursor keys use the xterm form "ESC [ 1 ; <mod> <letter>", where
+// mod is 2 for Shift, 5 for Ctrl and 6 for Ctrl+Shift. Returns an empty string for keys
+// the editor does not use.
+std::string extendedKeySequence(wint_t code, bool shift, bool ctrl) {
+    char letter = 0;
     switch (code) {
-    case 'H': return shifted ? "\x1b[1;2A" : "\x1b[A"; // up
-    case 'P': return shifted ? "\x1b[1;2B" : "\x1b[B"; // down
-    case 'M': return shifted ? "\x1b[1;2C" : "\x1b[C"; // right
-    case 'K': return shifted ? "\x1b[1;2D" : "\x1b[D"; // left
-    case 0x3C: return "\x1b[12~"; // F2
-    case 0x86: return "\x1b[24~"; // F12
-    default:  return nullptr;
+    case 'H': letter = 'A'; break; // up
+    case 'P': letter = 'B'; break; // down
+    case 'M': letter = 'C'; break; // right
+    case 'K': letter = 'D'; break; // left
+    case 'G': letter = 'H'; break; // home
+    case 'O': letter = 'F'; break; // end
+    case 0x73: letter = 'D'; ctrl = true; break; // Ctrl+Left
+    case 0x74: letter = 'C'; ctrl = true; break; // Ctrl+Right
+    case 0x3C: return "\x1b[12~";                // F2
+    case 0x86: return "\x1b[24~";                // F12
+    default:   return std::string();
     }
+    const int modifier = (shift ? 1 : 0) + (ctrl ? 4 : 0) + 1; // xterm: 1 + bits (shift 1, ctrl 4)
+    if (modifier == 1) {
+        return std::string("\x1b[") + letter;
+    }
+    return "\x1b[1;" + std::to_string(modifier) + letter;
 }
 
-// Windows does not say whether Shift was held with an arrow key, so ask the keyboard state.
+// Windows does not say whether Shift or Ctrl was held with a key, so ask the keyboard state.
 bool shiftHeld() {
     return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+}
+
+bool ctrlHeld() {
+    return (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
 }
 
 // The close handler set through Terminal::setCloseHandler. Windows calls the console
@@ -161,11 +177,8 @@ std::optional<char> Terminal::readByte() {
         if (key == 0 || key == 0xE0) {
             // Extended key: the next unit identifies it. Unsupported keys are skipped.
             const wint_t extended = _getwch();
-            const char* sequence = arrowSequence(extended, shiftHeld());
-            if (sequence != nullptr) {
-                for (const char* p = sequence; *p != '\0'; ++p) {
-                    pending.push_back(*p);
-                }
+            for (char byte : extendedKeySequence(extended, shiftHeld(), ctrlHeld())) {
+                pending.push_back(byte);
             }
             continue;
         }

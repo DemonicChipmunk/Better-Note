@@ -82,6 +82,20 @@ TEST(KeyDecoderTest, CtrlRDecodesToHistory) {
     EXPECT_EQ(decoder.feed('\x12'), std::vector<KeyEvent>{KeyEvent{KeyType::History}});
 }
 
+TEST(KeyDecoderTest, HomeAndEndDecode) {
+    EXPECT_EQ(decodeAll("\x1b[H"), std::vector<KeyEvent>{KeyEvent{KeyType::Home}});
+    EXPECT_EQ(decodeAll("\x1b[F"), std::vector<KeyEvent>{KeyEvent{KeyType::End}});
+    EXPECT_EQ(decodeAll("\x1b[1;2H"), std::vector<KeyEvent>{KeyEvent{KeyType::ShiftHome}});
+    EXPECT_EQ(decodeAll("\x1b[1;2F"), std::vector<KeyEvent>{KeyEvent{KeyType::ShiftEnd}});
+}
+
+TEST(KeyDecoderTest, CtrlArrowsMoveByWord) {
+    EXPECT_EQ(decodeAll("\x1b[1;5C"), std::vector<KeyEvent>{KeyEvent{KeyType::WordRight}});
+    EXPECT_EQ(decodeAll("\x1b[1;5D"), std::vector<KeyEvent>{KeyEvent{KeyType::WordLeft}});
+    EXPECT_EQ(decodeAll("\x1b[1;6C"), std::vector<KeyEvent>{KeyEvent{KeyType::ShiftWordRight}});
+    EXPECT_EQ(decodeAll("\x1b[1;6D"), std::vector<KeyEvent>{KeyEvent{KeyType::ShiftWordLeft}});
+}
+
 TEST(KeyDecoderTest, F2DecodesToSave) {
     EXPECT_EQ(decodeAll("\x1b[12~"), std::vector<KeyEvent>{KeyEvent{KeyType::Save}});
 }

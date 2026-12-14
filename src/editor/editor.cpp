@@ -26,6 +26,10 @@ void Editor::handle(const KeyEvent& event) {
     case KeyType::Down:
     case KeyType::Left:
     case KeyType::Right:
+    case KeyType::Home:
+    case KeyType::End:
+    case KeyType::WordLeft:
+    case KeyType::WordRight:
         selecting_ = false;
         moveCursor(event);
         break;
@@ -33,6 +37,10 @@ void Editor::handle(const KeyEvent& event) {
     case KeyType::ShiftDown:
     case KeyType::ShiftLeft:
     case KeyType::ShiftRight:
+    case KeyType::ShiftHome:
+    case KeyType::ShiftEnd:
+    case KeyType::ShiftWordLeft:
+    case KeyType::ShiftWordRight:
         if (!selecting_) {
             selecting_ = true;
             anchorRow_ = buffer_.row();
@@ -122,13 +130,21 @@ void Editor::deleteSelection() {
 void Editor::moveCursor(const KeyEvent& event) {
     switch (event.type) {
     case KeyType::Up:
-    case KeyType::ShiftUp:    moveVertically(true); break;
+    case KeyType::ShiftUp:        moveVertically(true); break;
     case KeyType::Down:
-    case KeyType::ShiftDown:  moveVertically(false); break;
+    case KeyType::ShiftDown:      moveVertically(false); break;
     case KeyType::Left:
-    case KeyType::ShiftLeft:  buffer_.moveLeft(); break;
+    case KeyType::ShiftLeft:      buffer_.moveLeft(); break;
     case KeyType::Right:
-    case KeyType::ShiftRight: buffer_.moveRight(); break;
+    case KeyType::ShiftRight:     buffer_.moveRight(); break;
+    case KeyType::Home:
+    case KeyType::ShiftHome:      buffer_.moveToLineStart(); break;
+    case KeyType::End:
+    case KeyType::ShiftEnd:       buffer_.moveToLineEnd(); break;
+    case KeyType::WordLeft:
+    case KeyType::ShiftWordLeft:  buffer_.moveWordLeft(); break;
+    case KeyType::WordRight:
+    case KeyType::ShiftWordRight: buffer_.moveWordRight(); break;
     default: break;
     }
 }

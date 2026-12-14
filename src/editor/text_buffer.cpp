@@ -71,6 +71,57 @@ void TextBuffer::moveDown() {
     }
 }
 
+void TextBuffer::moveToLineStart() {
+    col_ = 0;
+}
+
+void TextBuffer::moveToLineEnd() {
+    col_ = codePointCount(lines_[row_]);
+}
+
+namespace {
+
+// Letters, digits and underscore; any other non-ASCII character counts as a letter,
+// except the no-break and ideographic spaces.
+bool isWordChar(char32_t c) {
+    if (c < 0x80) {
+        return c == U'_' || (c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z');
+    }
+    return c != 0xA0 && c != 0x3000;
+}
+
+} // namespace
+
+void TextBuffer::moveWordLeft() {
+    if (col_ == 0) {
+        if (row_ > 0) {
+            --row_;
+            col_ = codePointCount(lines_[row_]);
+        }
+        return;
+    }
+    const std::vector<char32_t> line = toCodePoints(lines_[row_]);
+    std::size_t c = col_;
+    while (c > 0 && !isWordChar(line[c - 1])) --c;
+    while (c > 0 && isWordChar(line[c - 1])) --c;
+    col_ = c;
+}
+
+void TextBuffer::moveWordRight() {
+    const std::vector<char32_t> line = toCodePoints(lines_[row_]);
+    if (col_ >= line.size()) {
+        if (row_ + 1 < lines_.size()) {
+            ++row_;
+            col_ = 0;
+        }
+        return;
+    }
+    std::size_t c = col_;
+    while (c < line.size() && isWordChar(line[c])) ++c;
+    while (c < line.size() && !isWordChar(line[c])) ++c;
+    col_ = c;
+}
+
 void TextBuffer::moveTo(std::size_t row, std::size_t col) {
     row_ = std::min(row, lines_.size() - 1);
     col_ = std::min(col, codePointCount(lines_[row_]));

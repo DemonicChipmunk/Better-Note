@@ -22,6 +22,14 @@ public:
     void moveUp();
     void moveDown();
 
+    // Moves to the start or end of the current line.
+    void moveToLineStart();
+    void moveToLineEnd();
+    // Moves to the start of the previous word, or the start of the next word. Letters,
+    // digits and underscores make up a word; a line break counts as a space.
+    void moveWordLeft();
+    void moveWordRight();
+
     // Places the cursor, clamped to the document.
     void moveTo(std::size_t row, std::size_t col);
 

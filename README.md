@@ -14,6 +14,8 @@ write, and use the arrow keys to move the cursor.
 | Backspace      | Delete the character before the cursor |
 | Arrow keys     | Move the cursor (Up/Down move by screen row when wrapping) |
 | Shift+Arrows   | Select text from the cursor; typing or Backspace replaces the selection |
+| Home / End     | Move to the start or end of the line (with Shift, extend the selection) |
+| Ctrl+Left/Right | Move by word (with Shift, extend the selection by word) |
 | Ctrl+C         | Copy the selection to the clipboard; with nothing selected, exit (asks to save first if there are unsaved changes) |
 | Ctrl+W         | Turn line wrapping on or off    |
 | F2             | Save (a new document asks for a name first); Ctrl+S also works where the terminal passes it on |

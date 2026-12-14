@@ -224,10 +224,18 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::Down:
     case KeyType::Left:
     case KeyType::Right:
+    case KeyType::Home:
+    case KeyType::End:
+    case KeyType::WordLeft:
+    case KeyType::WordRight:
     case KeyType::ShiftUp:
     case KeyType::ShiftDown:
     case KeyType::ShiftLeft:
     case KeyType::ShiftRight:
+    case KeyType::ShiftHome:
+    case KeyType::ShiftEnd:
+    case KeyType::ShiftWordLeft:
+    case KeyType::ShiftWordRight:
     case KeyType::ToggleWrap:
     case KeyType::Escape:
     case KeyType::Unknown:

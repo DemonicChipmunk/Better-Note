@@ -184,6 +184,59 @@ TEST(EditorTest, SelectionRangeIsEmptyWithoutSelection) {
     EXPECT_FALSE(editor.selectionRange().has_value());
 }
 
+TEST(EditorTest, HomeAndEndMoveToTheEdgesOfTheLine) {
+    Editor editor;
+    editor.setText("abc");
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Char, U'X');
+    EXPECT_EQ(editor.text(), "Xabc");
+    press(editor, KeyType::End);
+    press(editor, KeyType::Char, U'Y');
+    EXPECT_EQ(editor.text(), "XabcY");
+}
+
+TEST(EditorTest, ShiftHomeSelectsBackToTheLineStart) {
+    Editor editor;
+    editor.setText("abc");
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::ShiftHome);
+    EXPECT_EQ(editor.selectedText(), "abc");
+}
+
+TEST(EditorTest, CtrlRightMovesToTheStartOfTheNextWord) {
+    Editor editor;
+    editor.setText("foo bar baz");
+    press(editor, KeyType::Home);
+    press(editor, KeyType::WordRight);
+    press(editor, KeyType::Char, U'X');
+    EXPECT_EQ(editor.text(), "foo Xbar baz");
+}
+
+TEST(EditorTest, CtrlLeftMovesToTheStartOfThePreviousWord) {
+    Editor editor;
+    editor.setText("foo bar");
+    press(editor, KeyType::WordLeft);
+    press(editor, KeyType::Char, U'X');
+    EXPECT_EQ(editor.text(), "foo Xbar");
+}
+
+TEST(EditorTest, CtrlLeftAtLineStartMovesToTheEndOfThePreviousLine) {
+    Editor editor;
+    editor.setText("ab\ncd");
+    press(editor, KeyType::WordLeft);
+    press(editor, KeyType::WordLeft);
+    press(editor, KeyType::Char, U'X');
+    EXPECT_EQ(editor.text(), "abX\ncd");
+}
+
+TEST(EditorTest, CtrlShiftRightSelectsByWord) {
+    Editor editor;
+    editor.setText("foo bar");
+    press(editor, KeyType::Home);
+    press(editor, KeyType::ShiftWordRight);
+    EXPECT_EQ(editor.selectedText(), "foo ");
+}
+
 TEST(EditorTest, TypingReplacesTheSelection) {
     Editor editor;
     editor.setText("abc");

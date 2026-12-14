@@ -54,11 +54,15 @@ bool isContinuationByte(unsigned char c) {
     return (c & 0xC0) == 0x80;
 }
 
-// An arrow key: "ESC [ A" is plain, "ESC [ 1;2 A" is the same key with Shift.
-KeyType arrowKey(const std::string& params, bool overflow, KeyType plain, KeyType shifted) {
+// A cursor key. The parameter says which modifiers were held: none is plain, "1;2" is
+// Shift, "1;5" is Ctrl and "1;6" is Ctrl+Shift.
+KeyType navigationKey(const std::string& params, bool overflow, KeyType plain, KeyType shifted,
+                      KeyType ctrl, KeyType ctrlShifted) {
     if (overflow) return KeyType::Unknown;
     if (params.empty()) return plain;
     if (params == "1;2") return shifted;
+    if (params == "1;5") return ctrl;
+    if (params == "1;6") return ctrlShifted;
     return KeyType::Unknown;
 }
 
@@ -110,10 +114,24 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
             if (csiParams_ == "12") return {KeyEvent{KeyType::Save}};         // F2
             if (csiParams_ == "24") return {KeyEvent{KeyType::SaveExternal}}; // F12
             return {KeyEvent{KeyType::Unknown}};
-        case 'A': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Up, KeyType::ShiftUp)}};
-        case 'B': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Down, KeyType::ShiftDown)}};
-        case 'C': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Right, KeyType::ShiftRight)}};
-        case 'D': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Left, KeyType::ShiftLeft)}};
+        case 'A':
+            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Up, KeyType::ShiftUp,
+                                           KeyType::Unknown, KeyType::Unknown)}};
+        case 'B':
+            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Down, KeyType::ShiftDown,
+                                           KeyType::Unknown, KeyType::Unknown)}};
+        case 'C':
+            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Right, KeyType::ShiftRight,
+                                           KeyType::WordRight, KeyType::ShiftWordRight)}};
+        case 'D':
+            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Left, KeyType::ShiftLeft,
+                                           KeyType::WordLeft, KeyType::ShiftWordLeft)}};
+        case 'H':
+            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Home, KeyType::ShiftHome,
+                                           KeyType::Unknown, KeyType::Unknown)}};
+        case 'F':
+            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::End, KeyType::ShiftEnd,
+                                           KeyType::Unknown, KeyType::Unknown)}};
         default:  return {KeyEvent{KeyType::Unknown}};
         }
 
