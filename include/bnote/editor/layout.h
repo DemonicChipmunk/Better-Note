@@ -32,6 +32,12 @@ struct BufferPosition {
     }
 };
 
+// A stretch of the buffer from `start` up to, not including, `end`.
+struct BufferRange {
+    BufferPosition start;
+    BufferPosition end;
+};
+
 // How the buffer appears on screen.
 // With wrapping, lines are broken so that no row is wider than `width` cells.
 // Without wrapping, each buffer line is a single row, which may be wider than the screen.

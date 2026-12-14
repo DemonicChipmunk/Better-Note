@@ -58,14 +58,18 @@ bool Editor::hasSelection() const {
     return selecting_ && (anchorRow_ != buffer_.row() || anchorCol_ != buffer_.col());
 }
 
+std::optional<BufferRange> Editor::selectionRange() const {
+    if (!hasSelection()) return std::nullopt;
+    const BufferPosition anchor{anchorRow_, anchorCol_};
+    const BufferPosition cursor{buffer_.row(), buffer_.col()};
+    const bool anchorFirst = anchor.row < cursor.row || (anchor.row == cursor.row && anchor.col <= cursor.col);
+    return anchorFirst ? BufferRange{anchor, cursor} : BufferRange{cursor, anchor};
+}
+
 std::string Editor::selectedText() const {
-    if (!hasSelection()) return std::string();
-    const bool anchorFirst = anchorRow_ < buffer_.row() ||
-                             (anchorRow_ == buffer_.row() && anchorCol_ <= buffer_.col());
-    if (anchorFirst) {
-        return buffer_.textBetween(anchorRow_, anchorCol_, buffer_.row(), buffer_.col());
-    }
-    return buffer_.textBetween(buffer_.row(), buffer_.col(), anchorRow_, anchorCol_);
+    const std::optional<BufferRange> range = selectionRange();
+    if (!range) return std::string();
+    return buffer_.textBetween(range->start.row, range->start.col, range->end.row, range->end.col);
 }
 
 Editor::FindResult Editor::selectMatch(const std::string& query, bool skipCurrent) {

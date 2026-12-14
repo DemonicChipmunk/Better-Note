@@ -2,6 +2,7 @@
 #define BNOTE_EDITOR_EDITOR_H
 
 #include <cstddef>
+#include <optional>
 #include <string>
 
 #include "bnote/editor/layout.h"
@@ -38,6 +39,8 @@ public:
     // True when a non-empty range is selected. The selection runs from the
     // anchor (where Shift was first held) to the cursor.
     bool hasSelection() const;
+    // The selected range, ordered from earlier to later. Empty when nothing is selected.
+    std::optional<BufferRange> selectionRange() const;
     // The selected text, lines joined with '\n'. Empty when nothing is selected.
     std::string selectedText() const;
 

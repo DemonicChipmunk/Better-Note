@@ -168,6 +168,27 @@ public:
     std::map<std::string, std::string> files;
 };
 
+TEST(RendererTest, SelectedTextIsDrawnInReverseVideo) {
+    const TextBuffer buffer = linesBuffer({"hello"});
+    const Layout layout(buffer, 80, true);
+    const Viewport viewport(24, 80);
+    const std::string frame = bnote::renderFrame(layout, viewport, bnote::BufferRange{{0, 1}, {0, 3}});
+    EXPECT_NE(frame.find("h\x1b[7mel\x1b[0mlo"), std::string::npos);
+}
+
+TEST(RendererTest, SelectionSpanningLinesIsReversedOnEachLine) {
+    const TextBuffer buffer = linesBuffer({"ab", "cd"});
+    const Layout layout(buffer, 80, true);
+    const Viewport viewport(24, 80);
+    const std::string frame = bnote::renderFrame(layout, viewport, bnote::BufferRange{{0, 1}, {1, 1}});
+    EXPECT_NE(frame.find("a\x1b[7mb\x1b[0m"), std::string::npos);
+    EXPECT_NE(frame.find("\x1b[7mc\x1b[0md"), std::string::npos);
+}
+
+TEST(RendererTest, NoSelectionDrawsNoReverseVideo) {
+    EXPECT_EQ(render(linesBuffer({"hello"}), 24, 80).find("\x1b[7m"), std::string::npos);
+}
+
 class RendererSessionTest : public ::testing::Test {
 protected:
     void SetUp() override {

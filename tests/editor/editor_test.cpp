@@ -167,6 +167,23 @@ TEST(EditorTest, ShiftLeftSelectsBackwardsAndSelectedTextReturnsIt) {
     EXPECT_EQ(editor.selectedText(), "bc");
 }
 
+TEST(EditorTest, SelectionRangeIsOrderedEvenWhenSelectedBackwards) {
+    Editor editor;
+    editor.setText("abc");
+    press(editor, KeyType::ShiftLeft);
+    press(editor, KeyType::ShiftLeft);
+    const auto range = editor.selectionRange();
+    ASSERT_TRUE(range.has_value());
+    EXPECT_EQ(range->start.col, 1u);
+    EXPECT_EQ(range->end.col, 3u);
+}
+
+TEST(EditorTest, SelectionRangeIsEmptyWithoutSelection) {
+    Editor editor;
+    editor.setText("abc");
+    EXPECT_FALSE(editor.selectionRange().has_value());
+}
+
 TEST(EditorTest, TypingReplacesTheSelection) {
     Editor editor;
     editor.setText("abc");

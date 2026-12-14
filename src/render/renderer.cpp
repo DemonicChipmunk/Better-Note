@@ -158,7 +158,38 @@ std::string renderHistory(const Session& session, std::size_t height, std::size_
 
 } // namespace
 
-std::string renderFrame(const Layout& layout, const Viewport& viewport) {
+// The part of one visual row inside the viewport's columns, with the characters at
+// [selFrom, selTo) (indices into the row's text) drawn in reverse video.
+std::string drawRowSlice(const std::string& text, std::size_t fromCell, std::size_t maxCells,
+                         std::size_t selFrom, std::size_t selTo) {
+    constexpr const char* kReverse = "\x1b[7m";
+    constexpr const char* kPlain = "\x1b[0m";
+    const std::size_t toCell = fromCell + maxCells;
+    std::string out;
+    bool reversed = false;
+    std::size_t cell = 0;
+    std::size_t index = 0;
+    for (char32_t cp : toCodePoints(text)) {
+        const auto width = static_cast<std::size_t>(codePointWidth(cp));
+        if (cell >= toCell) break;
+        // Same rule as displaySlice: only characters that lie entirely inside the range are drawn.
+        if (cell >= fromCell && cell + width <= toCell) {
+            const bool selected = index >= selFrom && index < selTo;
+            if (selected != reversed) {
+                out += selected ? kReverse : kPlain;
+                reversed = selected;
+            }
+            out += encodeUtf8(cp);
+        }
+        cell += width;
+        ++index;
+    }
+    if (reversed) out += kPlain;
+    return out;
+}
+
+std::string renderFrame(const Layout& layout, const Viewport& viewport,
+                        const std::optional<BufferRange>& selection) {
     // Hide the cursor while drawing, redraw from the top-left, then show it at the editing position.
     std::string frame = "\x1b[?25l\x1b[H";
 
@@ -169,7 +200,28 @@ std::string renderFrame(const Layout& layout, const Viewport& viewport) {
         }
         const std::size_t rowIndex = viewport.top() + screenRow;
         if (rowIndex < rows.size()) {
-            frame += displaySlice(rows[rowIndex].text, viewport.left(), viewport.width());
+            const VisualRow& row = rows[rowIndex];
+            // Work out which characters of this row the selection covers.
+            std::size_t selFrom = 0;
+            std::size_t selTo = 0;
+            if (selection && row.bufferRow >= selection->start.row && row.bufferRow <= selection->end.row) {
+                const std::size_t length = codePointCount(row.text);
+                const std::size_t from = row.bufferRow == selection->start.row ? selection->start.col : 0;
+                const std::size_t to = row.bufferRow == selection->end.row
+                                           ? selection->end.col
+                                           : row.startCol + length;
+                const std::size_t lo = std::max(from, row.startCol);
+                const std::size_t hi = std::min(to, row.startCol + length);
+                if (lo < hi) {
+                    selFrom = lo - row.startCol;
+                    selTo = hi - row.startCol;
+                }
+            }
+            if (selFrom < selTo) {
+                frame += drawRowSlice(row.text, viewport.left(), viewport.width(), selFrom, selTo);
+            } else {
+                frame += displaySlice(row.text, viewport.left(), viewport.width());
+            }
         }
         frame += "\x1b[K"; // clear any leftover characters from a previous frame
     }
@@ -208,7 +260,7 @@ std::string renderSession(const Session& session, ScreenSize screen) {
     viewport.setSize(editorRows, screen.cols);
     const CursorPosition cursor = layout.cursor();
     viewport.scrollTo(cursor.visualRow, editor.wrapping() ? 0 : cursor.column);
-    frame = renderFrame(layout, viewport);
+    frame = renderFrame(layout, viewport, editor.selectionRange());
 
     // renderFrame ends with "<clear>\x1b[row;colH\x1b[?25h". Put the status row in
     // before the cursor placement, then restore the cursor.
