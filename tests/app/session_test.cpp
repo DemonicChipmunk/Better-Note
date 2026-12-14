@@ -722,6 +722,19 @@ TEST_F(SessionTest, CloseWithoutRecoveryFileLeavesUnnamedDraftAlone) {
     EXPECT_TRUE(session.hasUnsavedChanges());
 }
 
+TEST_F(SessionTest, CloseWritesNoRecoveryFileForBlankDraft) {
+    session.setRecoveryPath("C:\\recovery\\unsaved.txt");
+    type("   ");
+    session.saveOnClose();
+    EXPECT_FALSE(store.exists("C:\\recovery\\unsaved.txt"));
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionTest, BlankRecoveryFileIsNotOffered) {
+    session.offerRecovery({{"C:\\rec\\blank.txt", " \n"}});
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
 namespace {
 const std::vector<bnote::RecoveryItem> kTwoRecoveries{
     {"C:\\rec\\unsaved-2.txt", "second"},

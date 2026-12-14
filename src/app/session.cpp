@@ -150,7 +150,9 @@ void Session::saveOnClose() {
         return;
     }
     // Nothing to name the document by yet, so keep the text in the recovery file.
-    if (!recoveryPath_.empty()) store_.write(recoveryPath_, editor_.text());
+    // A draft with nothing but whitespace is not worth keeping.
+    if (recoveryPath_.empty() || trimmed(editor_.text()).empty()) return;
+    store_.write(recoveryPath_, editor_.text());
 }
 
 void Session::tick() {
@@ -374,6 +376,10 @@ void Session::runFind(bool skipCurrent) {
 }
 
 void Session::offerRecovery(std::vector<RecoveryItem> items) {
+    // Blank recovery files hold nothing worth restoring, so they are not offered.
+    items.erase(std::remove_if(items.begin(), items.end(),
+                               [](const RecoveryItem& item) { return trimmed(item.text).empty(); }),
+                items.end());
     recovery_ = std::move(items);
     showRecovery();
 }
