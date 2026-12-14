@@ -24,6 +24,13 @@ TEST(RecentFilesTest, TouchPutsPathFirstAndReportsChange) {
     EXPECT_FALSE(bnote::touchRecentFile(recents, "c:\\B.TXT"));  // already first
 }
 
+TEST(RecentFilesTest, ForgetRemovesPathWhateverItsCase) {
+    std::vector<std::string> recents{"C:\\a.txt", "C:\\b.txt"};
+    EXPECT_TRUE(bnote::forgetRecentFile(recents, "c:\\A.TXT"));
+    EXPECT_EQ(recents, (std::vector<std::string>{"C:\\b.txt"}));
+    EXPECT_FALSE(bnote::forgetRecentFile(recents, "C:\\a.txt"));
+}
+
 TEST(RecentFilesTest, ListIsCappedAtTheLimit) {
     std::vector<std::string> recents;
     for (std::size_t i = 0; i < kMaxRecentFiles + 5; ++i) {

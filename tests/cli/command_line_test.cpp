@@ -26,6 +26,14 @@ TEST(CommandLineTest, VersionFlagsRequestVersion) {
     EXPECT_EQ(parseCommandLine({"--version"}).kind, CommandKind::Version);
 }
 
+TEST(CommandLineTest, DeleteTakesAnyNumberOfTargets) {
+    EXPECT_EQ(parseCommandLine({"--delete"}).kind, CommandKind::Delete);
+    EXPECT_TRUE(parseCommandLine({"--delete"}).targets.empty());
+    const auto command = parseCommandLine({"--delete", "a.txt", "notes"});
+    EXPECT_EQ(command.kind, CommandKind::Delete);
+    EXPECT_EQ(command.targets, (std::vector<std::string>{"a.txt", "notes"}));
+}
+
 TEST(CommandLineTest, UnknownArgumentIsAnErrorNamingIt) {
     const auto command = parseCommandLine({"--bogus"});
 

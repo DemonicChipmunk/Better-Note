@@ -17,4 +17,7 @@ std::string serializeRecentFiles(const std::vector<std::string>& paths);
 // oldest entries past kMaxRecentFiles. Returns true if the list changed.
 bool touchRecentFile(std::vector<std::string>& recents, const std::string& path);
 
+// Removes `path` from the list. Returns true if it was there.
+bool forgetRecentFile(std::vector<std::string>& recents, const std::string& path);
+
 }  // namespace bnote

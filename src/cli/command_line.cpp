@@ -24,6 +24,9 @@ Command parseCommandLine(const std::vector<std::string>& args) {
         if (args.size() == 2) return {CommandKind::Open, "", args[1]};
         return {CommandKind::Open, ""};
     }
+    if (arg == "--delete") {
+        return {CommandKind::Delete, "", std::nullopt, std::vector<std::string>(args.begin() + 1, args.end())};
+    }
     return {CommandKind::Error, "unknown argument '" + arg + "'"};
 }
 

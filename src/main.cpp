@@ -1,4 +1,5 @@
 #include <chrono>
+#include <algorithm>
 #include <optional>
 #include <cstdint>
 #include <ctime>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "bnote/cli/command_line.h"
+#include "bnote/app/file_deletion.h"
 #include "bnote/app/session.h"
 #include "bnote/storage/document_store.h"
 #include "bnote/storage/open_targets.h"
@@ -29,6 +31,8 @@ void printUsage(const std::string& programName) {
               << "  --list           List internal documents and recent external files\n"
               << "  --open [target]  Open a file by name or path, or pick from a folder or the\n"
               << "                   recent files when no target is given\n"
+              << "  --delete [target...]  Permanently delete files: the named ones, or pick one\n"
+              << "                   from a list when no target is given. Asks before deleting\n"
               << "  -h, --help       Show this help message and exit\n"
               << "  -v, --version    Show version information and exit\n";
 }
@@ -95,6 +99,104 @@ void openFromCommandLine(bnote::Session& session, bnote::DocumentStore& store,
     } else {
         session.offerOpenChoices(matches);
     }
+}
+
+// Asks a question on the console and returns the line typed in reply.
+std::string askLine(const std::string& question) {
+    std::cout << question << std::flush;
+    std::string line;
+    std::getline(std::cin, line);
+    return line;
+}
+
+// Lists the choices numbered from 1 and returns the one picked, or nullopt when the
+// answer is blank or not a number in range.
+std::optional<std::string> pickNumbered(const std::string& heading,
+                                        const std::vector<bnote::OpenChoice>& choices) {
+    std::cout << heading << '\n';
+    for (std::size_t i = 0; i < choices.size(); ++i) {
+        std::cout << "  " << (i + 1) << ". " << choices[i].label << '\n';
+    }
+    const std::string answer = askLine("Number (blank to cancel): ");
+    if (answer.empty() || answer.find_first_not_of("0123456789") != std::string::npos) return std::nullopt;
+    const std::size_t number = std::stoul(answer);
+    if (number < 1 || number > choices.size()) return std::nullopt;
+    return choices[number - 1].path;
+}
+
+// Deletes the named files, or one picked from a list when no names are given. Files are
+// only removed after the user types y to confirm the list shown.
+int deleteFiles(const std::vector<std::string>& targets) {
+    bnote::FileDocumentStore store;
+    const std::optional<std::string> recentsPath = bnote::recentFilesPath();
+    std::vector<std::string> recents;
+    std::string text;
+    if (recentsPath && store.read(*recentsPath, text)) recents = bnote::parseRecentFiles(text);
+
+    const std::vector<std::string> internal = bnote::listInternalDocuments();
+    std::vector<std::string> chosen;
+    auto choose = [&chosen](const std::string& path) {
+        if (std::find(chosen.begin(), chosen.end(), path) == chosen.end()) chosen.push_back(path);
+    };
+    int failures = 0;
+
+    if (targets.empty()) {
+        std::vector<bnote::OpenChoice> choices;
+        for (const std::string& path : internal) choices.push_back(bnote::choiceFor(path));
+        for (const std::string& path : recents) {
+            if (!bnote::isInternalPath(path) && store.exists(path)) choices.push_back(bnote::choiceFor(path));
+        }
+        if (choices.empty()) {
+            std::cout << "Nothing to delete.\n";
+            return 0;
+        }
+        if (const auto picked = pickNumbered("Choose a file to delete:", choices)) choose(*picked);
+    } else {
+        for (const std::string& target : targets) {
+            const std::string full = bnote::absolutePath(target);
+            if (store.exists(full)) {
+                choose(full);
+            } else if (bnote::isDirectory(full)) {
+                std::cout << "'" << target << "' is a folder, not a file.\n";
+                ++failures;
+            } else {
+                const std::vector<bnote::OpenChoice> matches =
+                    bnote::matchOpenTargets(target, internal, recents);
+                if (matches.empty()) {
+                    std::cout << "No file matches '" << target << "'.\n";
+                    ++failures;
+                } else if (matches.size() == 1) {
+                    choose(matches.front().path);
+                } else if (const auto picked = pickNumbered("'" + target + "' matches several files:", matches)) {
+                    choose(*picked);
+                }
+            }
+        }
+    }
+    if (chosen.empty()) {
+        if (failures == 0) std::cout << "Nothing deleted.\n";
+        return failures == 0 ? 0 : 1;
+    }
+
+    std::cout << "These files will be permanently deleted:\n";
+    for (const std::string& path : chosen) std::cout << "  " << path << '\n';
+    const std::string answer = askLine("Type y to delete them: ");
+    if (answer != "y" && answer != "Y" && answer != "yes" && answer != "YES") {
+        std::cout << "Nothing deleted.\n";
+        return failures == 0 ? 0 : 1;
+    }
+
+    for (const std::string& path : chosen) {
+        const std::string error = bnote::deleteDocument(store, path, recents);
+        if (error.empty()) {
+            std::cout << "Deleted " << path << '\n';
+        } else {
+            std::cout << "Could not delete " << path << ": " << error << '\n';
+            ++failures;
+        }
+    }
+    if (recentsPath) store.write(*recentsPath, bnote::serializeRecentFiles(recents));
+    return failures == 0 ? 0 : 1;
 }
 
 int runEditor(bool opening, const std::optional<std::string>& target) {
@@ -190,6 +292,8 @@ int main(int argc, char* argv[]) {
         return runEditor(true, command.target);
     case bnote::CommandKind::List:
         return listDocuments();
+    case bnote::CommandKind::Delete:
+        return deleteFiles(command.targets);
     case bnote::CommandKind::Help:
         printUsage(programName);
         return 0;

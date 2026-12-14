@@ -77,8 +77,11 @@ the file again to edit it.
 | `bnote --list`          | List internal documents and recent external files, then exit |
 | `bnote --open`          | Pick a file from the recent files |
 | `bnote --open <target>` | Open a file. `<target>` can be a file path, a folder (pick a file in it), or a name of an internal document or recent file (pick if several match) |
+| `bnote --delete [target...]` | Permanently delete the named files, or pick one from a list when no target is given. Asks for confirmation first |
 
 Opening a file skips the recovery prompt for that launch; unsaved text stays for the next launch.
+
+`bnote --delete <target>...` permanently deletes the named files. A target can be a file path, or a name of an internal document or recent file, as with `--open`; if a name matches several files you pick one. `bnote --delete` with no targets lists the internal documents and recent external files and lets you pick one. Either way bnote shows the files and deletes only after you type `y`. A file another session has open is not deleted.
 
 ## Project layout
 

@@ -45,6 +45,16 @@ std::string serializeRecentFiles(const std::vector<std::string>& paths) {
     return out;
 }
 
+bool forgetRecentFile(std::vector<std::string>& recents, const std::string& path) {
+    for (std::size_t i = 0; i < recents.size(); ++i) {
+        if (comparable(recents[i]) == comparable(path)) {
+            recents.erase(recents.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        }
+    }
+    return false;
+}
+
 bool touchRecentFile(std::vector<std::string>& recents, const std::string& path) {
     if (!recents.empty() && comparable(recents.front()) == comparable(path)) return false;
     for (std::size_t i = 0; i < recents.size(); ++i) {
