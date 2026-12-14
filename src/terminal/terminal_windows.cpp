@@ -183,6 +183,14 @@ std::optional<char> Terminal::readByte() {
             continue;
         }
 
+        if (key == '\t' && shiftHeld()) {
+            // Shift+Tab arrives as a plain tab, so it is told apart by the Shift state.
+            for (const char* p = "\x1b[Z"; *p != '\0'; ++p) {
+                pending.push_back(*p);
+            }
+            continue;
+        }
+
         char32_t codePoint = key;
         if (isHighSurrogate(key)) {
             // A character outside the Basic Multilingual Plane arrives as two units.

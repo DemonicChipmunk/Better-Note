@@ -33,6 +33,12 @@ public:
     // Places the cursor, clamped to the document.
     void moveTo(std::size_t row, std::size_t col);
 
+    // Adds `count` spaces at the start of line `row`. The cursor moves with its text.
+    void indentLine(std::size_t row, std::size_t count);
+    // Removes up to `count` spaces or tabs from the start of line `row`, and returns how
+    // many were removed. The cursor moves with its text.
+    std::size_t outdentLine(std::size_t row, std::size_t count);
+
     // The text from (row1, col1) up to (row2, col2), with lines joined by '\n'.
     // The start must not come after the end.
     std::string textBetween(std::size_t row1, std::size_t col1,

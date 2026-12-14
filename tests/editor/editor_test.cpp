@@ -237,6 +237,40 @@ TEST(EditorTest, CtrlShiftRightSelectsByWord) {
     EXPECT_EQ(editor.selectedText(), "foo ");
 }
 
+TEST(EditorTest, TabInsertsSpacesToTheNextTabStop) {
+    Editor editor;
+    editor.setText("ab");
+    press(editor, KeyType::Tab);
+    EXPECT_EQ(editor.text(), "ab  ");
+}
+
+TEST(EditorTest, TabAtLineStartIndentsByFourSpaces) {
+    Editor editor;
+    editor.setText("x");
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Tab);
+    EXPECT_EQ(editor.text(), "    x");
+}
+
+TEST(EditorTest, TabIndentsEverySelectedLineAndShiftTabOutdentsThem) {
+    Editor editor;
+    editor.setText("a\nb\nc");
+    press(editor, KeyType::ShiftUp);
+    press(editor, KeyType::ShiftUp);
+    press(editor, KeyType::Tab);
+    EXPECT_EQ(editor.text(), "    a\n    b\n    c");
+    press(editor, KeyType::BackTab);
+    EXPECT_EQ(editor.text(), "a\nb\nc");
+}
+
+TEST(EditorTest, ShiftTabRemovesUpToFourLeadingSpaces) {
+    Editor editor;
+    editor.setText("  x");
+    press(editor, KeyType::Home);
+    press(editor, KeyType::BackTab);
+    EXPECT_EQ(editor.text(), "x");
+}
+
 TEST(EditorTest, TypingReplacesTheSelection) {
     Editor editor;
     editor.setText("abc");

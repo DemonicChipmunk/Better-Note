@@ -127,6 +127,22 @@ void TextBuffer::moveTo(std::size_t row, std::size_t col) {
     col_ = std::min(col, codePointCount(lines_[row_]));
 }
 
+void TextBuffer::indentLine(std::size_t row, std::size_t count) {
+    lines_[row].insert(0, count, ' ');
+    if (row == row_) col_ += count;
+}
+
+std::size_t TextBuffer::outdentLine(std::size_t row, std::size_t count) {
+    std::string& line = lines_[row];
+    std::size_t removed = 0;
+    while (removed < count && removed < line.size() && (line[removed] == ' ' || line[removed] == '\t')) {
+        ++removed;
+    }
+    line.erase(0, removed);
+    if (row == row_) col_ = col_ > removed ? col_ - removed : 0;
+    return removed;
+}
+
 std::string TextBuffer::textBetween(std::size_t row1, std::size_t col1,
                                     std::size_t row2, std::size_t col2) const {
     if (row1 == row2) {

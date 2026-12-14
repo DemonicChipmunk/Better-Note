@@ -14,6 +14,7 @@ constexpr char kCtrlC = '\x03';
 constexpr char kCtrlF = '\x06';
 constexpr char kBackspace = '\x08';
 constexpr char kDelete = '\x7f';
+constexpr char kTab = '\t';
 
 KeyEvent decodeNormal(char c) {
     if (c == '\r' || c == '\n') {
@@ -21,6 +22,9 @@ KeyEvent decodeNormal(char c) {
     }
     if (c == kBackspace || c == kDelete) {
         return KeyEvent{KeyType::Backspace};
+    }
+    if (c == kTab) {
+        return KeyEvent{KeyType::Tab};
     }
     if (c == kCtrlQ) {
         return KeyEvent{KeyType::Quit};
@@ -132,6 +136,8 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
         case 'F':
             return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::End, KeyType::ShiftEnd,
                                            KeyType::Unknown, KeyType::Unknown)}};
+        case 'Z': // Shift+Tab
+            return {KeyEvent{csiOverflow_ || !csiParams_.empty() ? KeyType::Unknown : KeyType::BackTab}};
         default:  return {KeyEvent{KeyType::Unknown}};
         }
 

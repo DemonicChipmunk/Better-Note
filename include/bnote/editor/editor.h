@@ -53,6 +53,11 @@ private:
     void moveVertically(bool up);
     void moveCursor(const KeyEvent& event);
     void deleteSelection();
+    void indent();
+    void outdent();
+    static std::size_t lastRowOf(const BufferRange& range);
+    // Indents or outdents rows first..last (inclusive) by one tab stop.
+    void shiftLines(std::size_t first, std::size_t last, bool indentLines);
     void updateView();
 
     TextBuffer buffer_;

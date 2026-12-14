@@ -96,6 +96,11 @@ TEST(KeyDecoderTest, CtrlArrowsMoveByWord) {
     EXPECT_EQ(decodeAll("\x1b[1;6D"), std::vector<KeyEvent>{KeyEvent{KeyType::ShiftWordLeft}});
 }
 
+TEST(KeyDecoderTest, TabAndShiftTabDecode) {
+    EXPECT_EQ(decodeAll("\t"), std::vector<KeyEvent>{KeyEvent{KeyType::Tab}});
+    EXPECT_EQ(decodeAll("\x1b[Z"), std::vector<KeyEvent>{KeyEvent{KeyType::BackTab}});
+}
+
 TEST(KeyDecoderTest, F2DecodesToSave) {
     EXPECT_EQ(decodeAll("\x1b[12~"), std::vector<KeyEvent>{KeyEvent{KeyType::Save}});
 }

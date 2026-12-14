@@ -172,7 +172,8 @@ void Session::tick() {
 
 void Session::handleEditing(const KeyEvent& event) {
     const bool changesText = event.type == KeyType::Char || event.type == KeyType::Enter ||
-                             event.type == KeyType::Backspace || event.type == KeyType::Save;
+                             event.type == KeyType::Backspace || event.type == KeyType::Save ||
+                             event.type == KeyType::Tab || event.type == KeyType::BackTab;
     if (readOnly_ && changesText) {
         message_ = "Read-only: this file is open in another session.";
         return;
@@ -217,6 +218,8 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::Char:
     case KeyType::Enter:
     case KeyType::Backspace:
+    case KeyType::Tab:
+    case KeyType::BackTab:
         editor_.handle(event);
         if (!internalPath_.empty()) autosave_.noteEdit(clock_());
         return;

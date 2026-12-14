@@ -4,6 +4,13 @@
 
 namespace bnote {
 
+namespace {
+
+// Tab stops every four columns; Tab indents by spaces, not a tab character.
+constexpr std::size_t kTabWidth = 4;
+
+} // namespace
+
 void Editor::handle(const KeyEvent& event) {
     switch (event.type) {
     case KeyType::Char:
@@ -48,6 +55,8 @@ void Editor::handle(const KeyEvent& event) {
         }
         moveCursor(event);
         break;
+    case KeyType::Tab:        indent(); break;
+    case KeyType::BackTab:    outdent(); break;
     case KeyType::Escape:     selecting_ = false; break;
     case KeyType::Quit:       running_ = false; break;
     case KeyType::ToggleWrap: wrap_ = !wrap_; break;
@@ -147,6 +156,48 @@ void Editor::moveCursor(const KeyEvent& event) {
     case KeyType::ShiftWordRight: buffer_.moveWordRight(); break;
     default: break;
     }
+}
+
+void Editor::indent() {
+    const std::optional<BufferRange> range = selectionRange();
+    if (range && range->start.row != range->end.row) {
+        shiftLines(range->start.row, lastRowOf(*range), true);
+        return;
+    }
+    // A single line is replaced by the spaces, as in a text field.
+    deleteSelection();
+    const std::size_t spaces = kTabWidth - buffer_.col() % kTabWidth;
+    for (std::size_t i = 0; i < spaces; ++i) {
+        buffer_.insert(U' ');
+    }
+}
+
+void Editor::outdent() {
+    const std::optional<BufferRange> range = selectionRange();
+    const std::size_t first = range ? range->start.row : buffer_.row();
+    const std::size_t last = range ? lastRowOf(*range) : buffer_.row();
+    shiftLines(first, last, false);
+}
+
+// The last row a selection touches. A selection that ends at the start of a line does not
+// include that line.
+std::size_t Editor::lastRowOf(const BufferRange& range) {
+    return range.end.col == 0 && range.end.row > range.start.row ? range.end.row - 1 : range.end.row;
+}
+
+void Editor::shiftLines(std::size_t first, std::size_t last, bool indentLines) {
+    for (std::size_t row = first; row <= last; ++row) {
+        if (indentLines) {
+            buffer_.indentLine(row, kTabWidth);
+            if (selecting_ && anchorRow_ == row) anchorCol_ += kTabWidth;
+        } else {
+            const std::size_t removed = buffer_.outdentLine(row, kTabWidth);
+            if (selecting_ && anchorRow_ == row) {
+                anchorCol_ = anchorCol_ > removed ? anchorCol_ - removed : 0;
+            }
+        }
+    }
+    updateView();
 }
 
 void Editor::setViewSize(std::size_t rows, std::size_t cols) {

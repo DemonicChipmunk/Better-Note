@@ -31,6 +31,8 @@ enum class KeyType {
     WordRight,
     ShiftWordLeft,  // Ctrl+Shift with Left/Right: extend the selection by word
     ShiftWordRight,
+    Tab,        // indent: spaces to the next tab stop, or the selected lines
+    BackTab,    // Shift+Tab: remove indentation from the current or selected lines
     Unknown,
 };
 
