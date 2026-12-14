@@ -70,6 +70,8 @@ public:
     const VersionHistory& history() const { return history_; }
     // Index into history() (oldest = 0) of the selected version.
     std::size_t historySelection() const { return selection_; }
+    // True when the history shows the whole selected version rather than only its changes.
+    bool historyShowsWholeText() const { return historyWholeText_; }
 
     // Called when the console is closing: writes unsaved changes to a named document.
     // Unnamed documents are left alone (they have no file to write to yet).
@@ -146,6 +148,7 @@ private:
     AutosavePolicy autosave_;
 
     SessionMode mode_ = SessionMode::Editing;
+    bool historyWholeText_ = false;  // history view: whole version (true) or changes only
     SaveTarget promptTarget_ = SaveTarget::Internal;
     std::string prompt_;
     std::string message_;

@@ -119,7 +119,10 @@ std::vector<Shortcut> Session::shortcuts() const {
     case SessionMode::NamePrompt:
         return {{"Enter or F2", "Save"}, {"Esc", "Cancel"}};
     case SessionMode::History:
-        return {{"Up/Down", "Select version"}, {"r", "Revert"}, {"Esc", "Close history"}};
+        return {{"Up/Down", "Select version"},
+                {"r", "Revert"},
+                {"t", historyWholeText_ ? "Changes only" : "Whole text"},
+                {"Esc", "Close history"}};
     case SessionMode::ConfirmExit:
         return {{"S", "Save and exit"}, {"D", "Discard and exit"}, {"Esc", "Cancel"}};
     case SessionMode::Recovery:
@@ -534,6 +537,11 @@ void Session::handleHistory(const KeyEvent& event) {
         if (selection_ > 0) --selection_;
         return;
     case KeyType::Char:
+        if (event.ch == U't' || event.ch == U'T') {
+            historyWholeText_ = !historyWholeText_;
+            message_ = historyWholeText_ ? "Showing the whole version." : "Showing only the changes.";
+            return;
+        }
         if (event.ch != U'r' && event.ch != U'R') return;
         if (readOnly_) {
             message_ = "Read-only: this file is open in another session.";

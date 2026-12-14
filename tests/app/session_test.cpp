@@ -365,6 +365,21 @@ TEST_F(SessionTest, CtrlROpensHistoryAtNewestVersion) {
     EXPECT_EQ(session.historySelection(), 1u);
 }
 
+TEST_F(SessionTest, TKeyTogglesWholeTextInHistory) {
+    type("a");
+    saveAs("notes");
+    type("b");
+    press(KeyType::Save);
+    press(KeyType::History);
+    EXPECT_FALSE(session.historyShowsWholeText());
+    press(KeyType::Char, U't');
+    EXPECT_TRUE(session.historyShowsWholeText());
+    EXPECT_EQ(session.mode(), SessionMode::History);
+    EXPECT_EQ(editorText(), "ab");
+    press(KeyType::Char, U'T');
+    EXPECT_FALSE(session.historyShowsWholeText());
+}
+
 TEST_F(SessionTest, HistoryKeysNeverReachTheEditor) {
     type("a");
     saveAs("notes");

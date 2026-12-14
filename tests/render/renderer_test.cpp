@@ -295,6 +295,24 @@ TEST_F(RendererSessionTest, HistoryListsVersionsNewestFirstNumberedFromOne) {
     EXPECT_LT(two, one);
 }
 
+TEST_F(RendererSessionTest, WholeTextViewShowsUnchangedLinesToo) {
+    type("keep");
+    press(bnote::KeyType::Enter);
+    type("one");
+    press(bnote::KeyType::Save);
+    press(bnote::KeyType::Backspace);
+    press(bnote::KeyType::Backspace);
+    press(bnote::KeyType::Backspace);
+    type("two");
+    press(bnote::KeyType::Save);
+    press(bnote::KeyType::History);
+    ASSERT_EQ(session.mode(), bnote::SessionMode::History);
+    EXPECT_EQ(draw().find("|keep"), std::string::npos);  // changes only: keep is unchanged
+    press(bnote::KeyType::Char, U't');
+    EXPECT_NE(draw().find("|keep"), std::string::npos);
+    EXPECT_NE(draw().find("Changes only"), std::string::npos);
+}
+
 TEST_F(RendererSessionTest, HistoryRowShowsVersionTimeInUtc) {
     bnote::Session timed{store, [] { return std::int64_t{0}; }, "C:\\work"};
     timed.handle({bnote::KeyType::Char, U'a'});
