@@ -319,6 +319,6 @@ TEST_F(RendererSessionTest, PromptShowsKeyHintWhenItFits) {
     press(bnote::KeyType::Save);
     type("abc");
     // The shortcut bar lists the prompt's keys whole, and drops them when they do not fit.
-    EXPECT_NE(draw(10, 80).find("Enter or Ctrl+S Save   |   Esc Cancel"), std::string::npos);
+    EXPECT_NE(draw(10, 80).find("Enter or F2 Save   |   Esc Cancel"), std::string::npos);
     EXPECT_EQ(draw(10, 30).find("Esc Cancel"), std::string::npos);
 }

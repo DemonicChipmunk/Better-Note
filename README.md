@@ -16,7 +16,7 @@ write, and use the arrow keys to move the cursor.
 | Shift+Arrows   | Select text from the cursor; typing or Backspace replaces the selection |
 | Ctrl+C         | Copy the selection to the clipboard; with nothing selected, exit (asks to save first if there are unsaved changes) |
 | Ctrl+W         | Turn line wrapping on or off    |
-| Ctrl+S         | Save (a new document asks for a name first) |
+| F2             | Save (a new document asks for a name first); Ctrl+S also works where the terminal passes it on |
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
 | Ctrl+R         | Open version history (Up/Down select, `r` reverts, Esc closes) |
 | Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |

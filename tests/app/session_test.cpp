@@ -186,7 +186,7 @@ TEST_F(SessionTest, EscCancelsPrompt) {
     EXPECT_EQ(session.mode(), SessionMode::Editing);
     EXPECT_EQ(store.writes, 0);
     EXPECT_EQ(editorText(), "a");
-    // The next Ctrl+S prompts again, with an empty name.
+    // The next save prompts again, with an empty name.
     press(KeyType::Save);
     EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
     EXPECT_EQ(session.prompt(), "");
@@ -515,7 +515,7 @@ TEST_F(SessionTest, ExternalSaveAsksBeforeOverwritingExistingFile) {
     type("out.txt");
     press(KeyType::Save);
     EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
-    EXPECT_EQ(session.message(), "File exists. Press Ctrl+S again to overwrite.");
+    EXPECT_EQ(session.message(), "File exists. Press F2 again to overwrite.");
     EXPECT_EQ(store.files[path], "old");
     EXPECT_EQ(store.writes, 0);
 
@@ -536,7 +536,7 @@ TEST_F(SessionTest, TypingOrEscClearsPendingOverwrite) {
     press(KeyType::Backspace);  // same path again, but the warning was cleared
     press(KeyType::Save);
     EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
-    EXPECT_EQ(session.message(), "File exists. Press Ctrl+S again to overwrite.");
+    EXPECT_EQ(session.message(), "File exists. Press F2 again to overwrite.");
     EXPECT_EQ(store.files[path], "old");
 
     press(KeyType::Escape);
@@ -568,7 +568,7 @@ TEST_F(SessionTest, OverwriteCheckUsesPathWithoutTrailingDots) {
     press(KeyType::SaveExternal);
     type("out.txt..");
     press(KeyType::Save);
-    EXPECT_EQ(session.message(), "File exists. Press Ctrl+S again to overwrite.");
+    EXPECT_EQ(session.message(), "File exists. Press F2 again to overwrite.");
     EXPECT_EQ(store.files[path], "old");
     press(KeyType::Save);
     EXPECT_EQ(session.mode(), SessionMode::Editing);
@@ -670,7 +670,7 @@ TEST_F(SessionTest, ShortcutsReflectTheCurrentMode) {
     auto contains = [](const std::vector<bnote::Shortcut>& list, const bnote::Shortcut& want) {
         return std::find(list.begin(), list.end(), want) != list.end();
     };
-    EXPECT_TRUE(contains(session.shortcuts(), {"Ctrl+S", "Save"}));
+    EXPECT_TRUE(contains(session.shortcuts(), {"F2", "Save"}));
 
     type("abc");
     press(KeyType::ShiftLeft);
@@ -680,7 +680,7 @@ TEST_F(SessionTest, ShortcutsReflectTheCurrentMode) {
     press(KeyType::Save);
     const std::vector<bnote::Shortcut> prompt = session.shortcuts();
     ASSERT_EQ(prompt.size(), 2u);
-    EXPECT_EQ(prompt[0].keys, "Enter or Ctrl+S");
+    EXPECT_EQ(prompt[0].keys, "Enter or F2");
     EXPECT_EQ(prompt[1].keys, "Esc");
 }
 

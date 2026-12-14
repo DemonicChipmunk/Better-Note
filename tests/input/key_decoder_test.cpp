@@ -82,6 +82,10 @@ TEST(KeyDecoderTest, CtrlRDecodesToHistory) {
     EXPECT_EQ(decoder.feed('\x12'), std::vector<KeyEvent>{KeyEvent{KeyType::History}});
 }
 
+TEST(KeyDecoderTest, F2DecodesToSave) {
+    EXPECT_EQ(decodeAll("\x1b[12~"), std::vector<KeyEvent>{KeyEvent{KeyType::Save}});
+}
+
 TEST(KeyDecoderTest, F12DecodesToSaveExternal) {
     EXPECT_EQ(decodeAll("\x1b[24~"), std::vector<KeyEvent>{KeyEvent{KeyType::SaveExternal}});
 }

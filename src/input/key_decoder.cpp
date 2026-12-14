@@ -105,7 +105,11 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
         }
         state_ = State::Normal;
         switch (c) {
-        case '~': return {KeyEvent{!csiOverflow_ && csiParams_ == "24" ? KeyType::SaveExternal : KeyType::Unknown}};
+        case '~':
+            if (csiOverflow_) return {KeyEvent{KeyType::Unknown}};
+            if (csiParams_ == "12") return {KeyEvent{KeyType::Save}};         // F2
+            if (csiParams_ == "24") return {KeyEvent{KeyType::SaveExternal}}; // F12
+            return {KeyEvent{KeyType::Unknown}};
         case 'A': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Up, KeyType::ShiftUp)}};
         case 'B': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Down, KeyType::ShiftDown)}};
         case 'C': return {KeyEvent{arrowKey(csiParams_, csiOverflow_, KeyType::Right, KeyType::ShiftRight)}};

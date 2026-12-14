@@ -99,7 +99,7 @@ std::vector<Shortcut> Session::shortcuts() const {
     switch (mode_) {
     case SessionMode::Editing: {
         std::vector<Shortcut> keys;
-        if (!readOnly_) keys.push_back({"Ctrl+S", "Save"});
+        if (!readOnly_) keys.push_back({"F2", "Save"});
         keys.insert(keys.end(), {
             {"F12", "Save as"},
             {"Ctrl+R", "History"},
@@ -117,7 +117,7 @@ std::vector<Shortcut> Session::shortcuts() const {
         return keys;
     }
     case SessionMode::NamePrompt:
-        return {{"Enter or Ctrl+S", "Save"}, {"Esc", "Cancel"}};
+        return {{"Enter or F2", "Save"}, {"Esc", "Cancel"}};
     case SessionMode::History:
         return {{"Up/Down", "Select version"}, {"r", "Revert"}, {"Esc", "Close history"}};
     case SessionMode::ConfirmExit:
@@ -581,7 +581,7 @@ void Session::confirmPrompt() {
         // An existing file is only replaced after a second confirm on the same path.
         if (path != externalPath_ && path != pendingOverwrite_ && store_.exists(path)) {
             pendingOverwrite_ = path;
-            message_ = "File exists. Press Ctrl+S again to overwrite.";
+            message_ = "File exists. Press F2 again to overwrite.";
             return;
         }
         // A copy saved from a named document leaves the document's own lock where it is.

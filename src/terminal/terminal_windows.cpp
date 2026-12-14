@@ -23,6 +23,7 @@ const char* arrowSequence(wint_t code, bool shifted) {
     case 'P': return shifted ? "\x1b[1;2B" : "\x1b[B"; // down
     case 'M': return shifted ? "\x1b[1;2C" : "\x1b[C"; // right
     case 'K': return shifted ? "\x1b[1;2D" : "\x1b[D"; // left
+    case 0x3C: return "\x1b[12~"; // F2
     case 0x86: return "\x1b[24~"; // F12
     default:  return nullptr;
     }
