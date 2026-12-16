@@ -232,4 +232,8 @@ std::optional<std::string> recentFilesPath() {
     return *folder + "\\recent.txt";
 }
 
+std::optional<std::string> storageRootPath() {
+    return storageFolder(nullptr);
+}
+
 }  // namespace bnote

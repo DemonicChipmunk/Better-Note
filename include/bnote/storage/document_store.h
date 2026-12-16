@@ -65,4 +65,7 @@ std::string absolutePath(const std::string& path);
 // %LOCALAPPDATA%\bnote\recent.txt, which holds the recent file list.
 std::optional<std::string> recentFilesPath();
 
+// %LOCALAPPDATA%\bnote, the folder that holds every file bnote saves. Creates it if needed.
+std::optional<std::string> storageRootPath();
+
 }  // namespace bnote

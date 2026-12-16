@@ -34,6 +34,7 @@ endif()
 add_library(bnote_core STATIC
     src/app/file_deletion.cpp
     src/app/session.cpp
+    src/app/uninstall.cpp
     src/cli/command_line.cpp
     src/editor/editor.cpp
     src/editor/layout.cpp
@@ -83,6 +84,7 @@ if(BNOTE_BUILD_TESTS)
     add_executable(bnote_tests
         tests/app/file_deletion_test.cpp
         tests/app/session_test.cpp
+        tests/app/uninstall_test.cpp
         tests/cli/command_line_test.cpp
         tests/editor/editor_scrolling_test.cpp
         tests/editor/editor_test.cpp

@@ -41,6 +41,13 @@ TEST(CommandLineTest, UnknownArgumentIsAnErrorNamingIt) {
     EXPECT_NE(command.message.find("--bogus"), std::string::npos);
 }
 
+TEST(CommandLineTest, UninstallFlagsTakeNoOtherArguments) {
+    EXPECT_EQ(parseCommandLine({"--uninstall"}).kind, CommandKind::Uninstall);
+    EXPECT_EQ(parseCommandLine({"--uninstall-clean"}).kind, CommandKind::UninstallClean);
+    EXPECT_EQ(parseCommandLine({"--uninstall", "extra"}).kind, CommandKind::Error);
+    EXPECT_EQ(parseCommandLine({"--uninstall-clean", "extra"}).kind, CommandKind::Error);
+}
+
 TEST(CommandLineTest, ListFlagRequestsListing) {
     EXPECT_EQ(parseCommandLine({"--list"}).kind, CommandKind::List);
     EXPECT_EQ(parseCommandLine({"--list", "extra"}).kind, CommandKind::Error);

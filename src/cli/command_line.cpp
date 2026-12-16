@@ -27,6 +27,14 @@ Command parseCommandLine(const std::vector<std::string>& args) {
     if (arg == "--delete") {
         return {CommandKind::Delete, "", std::nullopt, std::vector<std::string>(args.begin() + 1, args.end())};
     }
+    if (arg == "--uninstall") {
+        if (args.size() > 1) return {CommandKind::Error, "--uninstall takes no other arguments"};
+        return {CommandKind::Uninstall, ""};
+    }
+    if (arg == "--uninstall-clean") {
+        if (args.size() > 1) return {CommandKind::Error, "--uninstall-clean takes no other arguments"};
+        return {CommandKind::UninstallClean, ""};
+    }
     return {CommandKind::Error, "unknown argument '" + arg + "'"};
 }
 

@@ -78,8 +78,25 @@ the file again to edit it.
 | `bnote --open`          | Pick a file from the recent files |
 | `bnote --open <target>` | Open a file. `<target>` can be a file path, a folder (pick a file in it), or a name of an internal document or recent file (pick if several match) |
 | `bnote --delete [target...]` | Permanently delete the named files, or pick one from a list when no target is given. Asks for confirmation first |
+| `bnote --uninstall`     | Delete bnote itself (`bnote.exe`). Saved documents are kept. Asks you to type `UNINstall` first |
+| `bnote --uninstall-clean` | Delete bnote and every file it saved. Asks you to type `UNINstall` first |
 
 Opening a file skips the recovery prompt for that launch; unsaved text stays for the next launch.
+
+`bnote --uninstall` deletes the `bnote.exe` you are running, and nothing else. Your saved
+documents, their version history, and the recent files list stay where they are.
+
+`bnote --uninstall-clean` deletes everything bnote saved in `%LOCALAPPDATA%\bnote`
+(documents, version history, recovery files, and the recent files list), and then
+`bnote.exe`. Files you saved elsewhere with F12 are not touched.
+
+Both commands show a warning and delete nothing until you type `UNINstall` exactly
+(the capitals are as written). Anything else cancels. `--uninstall-clean` also
+refuses to run while a saved document is open in another session, and removes nothing
+in that case. Windows cannot delete a running program, so bnote's own process cannot
+delete `bnote.exe` directly: it starts a hidden helper that deletes the file after bnote
+exits. The folder is not removed from your PATH; `scripts\install-bnote.ps1 -Uninstall`
+does that if bnote was installed with the script.
 
 `bnote --delete <target>...` permanently deletes the named files. A target can be a file path, or a name of an internal document or recent file, as with `--open`; if a name matches several files you pick one. `bnote --delete` with no targets lists the internal documents and recent external files and lets you pick one. Either way bnote shows the files and deletes only after you type `y`. A file another session has open is not deleted.
 
