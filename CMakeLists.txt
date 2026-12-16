@@ -60,15 +60,6 @@ add_executable(bnote src/main.cpp)
 target_link_libraries(bnote PRIVATE bnote_core)
 bnote_set_warnings(bnote)
 
-# Bump kVersion in version.h on every build. The target has no outputs, so it
-# runs each time, and bnote depends on it so it runs before bnote is compiled.
-add_custom_target(bnote_version ALL
-    COMMAND ${CMAKE_COMMAND}
-        -DVERSION_FILE=${CMAKE_CURRENT_SOURCE_DIR}/include/bnote/version.h
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/IncrementVersion.cmake
-    VERBATIM)
-add_dependencies(bnote bnote_version)
-
 if(BNOTE_BUILD_TESTS)
     include(FetchContent)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
