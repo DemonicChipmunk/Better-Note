@@ -24,3 +24,10 @@ compile_commands.json
 
 # Claude Code local settings
 .claude/settings.local.json
+.claude/
+.cache/
+.superpowers/
+docs/
+
+# Self ignore
+.gitignore
