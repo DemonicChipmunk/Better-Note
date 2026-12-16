@@ -53,6 +53,11 @@ TEST(CommandLineTest, ListFlagRequestsListing) {
     EXPECT_EQ(parseCommandLine({"--list", "extra"}).kind, CommandKind::Error);
 }
 
+TEST(CommandLineTest, ControlsFlagRequestsControls) {
+    EXPECT_EQ(parseCommandLine({"--controls"}).kind, CommandKind::Controls);
+    EXPECT_EQ(parseCommandLine({"--controls", "extra"}).kind, CommandKind::Error);
+}
+
 TEST(CommandLineTest, OpenWithoutTargetHasNoTarget) {
     const auto command = parseCommandLine({"--open"});
     EXPECT_EQ(command.kind, CommandKind::Open);

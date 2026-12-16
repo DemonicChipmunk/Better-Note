@@ -5,6 +5,13 @@ A command line text editor written in C++.
 Running `bnote` opens an empty editor in the terminal with a cursor. Type to
 write, and use the arrow keys to move the cursor.
 
+**Quick install (Windows):** run this in PowerShell, then see
+[Install on Windows](#install-on-windows) for details.
+
+```powershell
+irm https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts/web-install.ps1 | iex
+```
+
 ## Controls
 
 | Key            | Action                          |
@@ -75,6 +82,7 @@ the file again to edit it.
 |-------------------------|--------|
 | `bnote`                 | Open an empty editor |
 | `bnote --list`          | List internal documents and recent external files, then exit |
+| `bnote --controls`      | List every keyboard shortcut and what it does, then exit |
 | `bnote --open`          | Pick a file from the recent files |
 | `bnote --open <target>` | Open a file. `<target>` can be a file path, a folder (pick a file in it), or a name of an internal document or recent file (pick if several match) |
 | `bnote --delete [target...]` | Permanently delete the named files, or pick one from a list when no target is given. Asks for confirmation first |
@@ -120,6 +128,28 @@ bnote/
 │   └── main.cpp             # Entry point
 └── tests/                   # GoogleTest unit tests, mirroring src/
 ```
+
+## Install on Windows
+
+Open PowerShell and run:
+
+```powershell
+irm https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts/web-install.ps1 | iex
+```
+
+The script downloads the latest release of `bnote.exe`, copies it to
+`%LOCALAPPDATA%\Programs\bnote`, and adds that folder to your user PATH. No
+administrator rights are needed. Open a new terminal afterwards and run `bnote --help`.
+
+To install without changing your PATH, save the script and run it with `-NoPath`:
+
+```powershell
+iwr https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts/web-install.ps1 -OutFile web-install.ps1
+.\web-install.ps1 -NoPath
+```
+
+To remove bnote, run `bnote --uninstall` (program only) or `bnote --uninstall-clean`
+(program and all saved documents).
 
 ## Requirements
 

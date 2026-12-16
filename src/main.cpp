@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "bnote/cli/command_line.h"
+#include "bnote/cli/controls.h"
 #include "bnote/app/file_deletion.h"
 #include "bnote/app/uninstall.h"
 #include "bnote/app/session.h"
@@ -31,6 +32,7 @@ void printUsage(const std::string& programName) {
               << "\n"
               << "Options:\n"
               << "  --list           List internal documents and recent external files\n"
+              << "  --controls       List every keyboard shortcut and what it does, then exit\n"
               << "  --open [target]  Open a file by name or path, or pick from a folder or the\n"
               << "                   recent files when no target is given\n"
               << "  --delete [target...]  Permanently delete files: the named ones, or pick one\n"
@@ -373,6 +375,9 @@ int main(int argc, char* argv[]) {
         return runEditor(true, command.target);
     case bnote::CommandKind::List:
         return listDocuments();
+    case bnote::CommandKind::Controls:
+        std::cout << bnote::formatControls();
+        return 0;
     case bnote::CommandKind::Delete:
         return deleteFiles(command.targets);
     case bnote::CommandKind::Uninstall:

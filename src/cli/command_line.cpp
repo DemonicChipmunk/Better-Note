@@ -19,6 +19,10 @@ Command parseCommandLine(const std::vector<std::string>& args) {
         if (args.size() > 1) return {CommandKind::Error, "--list takes no other arguments"};
         return {CommandKind::List, ""};
     }
+    if (arg == "--controls") {
+        if (args.size() > 1) return {CommandKind::Error, "--controls takes no other arguments"};
+        return {CommandKind::Controls, ""};
+    }
     if (arg == "--open") {
         if (args.size() > 2) return {CommandKind::Error, "--open takes one file name or path"};
         if (args.size() == 2) return {CommandKind::Open, "", args[1]};

@@ -9,7 +9,8 @@ namespace bnote {
 
 // Run opens the editor; Open opens it on a file (or picks one) given by `target`.
 // Uninstall deletes bnote.exe; UninstallClean also deletes every file bnote saved.
-enum class CommandKind { Run, Help, Version, List, Open, Delete, Uninstall, UninstallClean, Error };
+// Controls prints every user input shortcut and exits.
+enum class CommandKind { Run, Help, Version, List, Controls, Open, Delete, Uninstall, UninstallClean, Error };
 
 struct Command {
     CommandKind kind;

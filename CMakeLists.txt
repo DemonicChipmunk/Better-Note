@@ -36,6 +36,7 @@ add_library(bnote_core STATIC
     src/app/session.cpp
     src/app/uninstall.cpp
     src/cli/command_line.cpp
+    src/cli/controls.cpp
     src/editor/editor.cpp
     src/editor/layout.cpp
     src/editor/text_buffer.cpp
@@ -77,6 +78,7 @@ if(BNOTE_BUILD_TESTS)
         tests/app/session_test.cpp
         tests/app/uninstall_test.cpp
         tests/cli/command_line_test.cpp
+        tests/cli/controls_test.cpp
         tests/editor/editor_scrolling_test.cpp
         tests/editor/editor_test.cpp
         tests/editor/editor_wrap_test.cpp

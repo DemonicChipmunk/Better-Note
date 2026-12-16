@@ -29,5 +29,8 @@ compile_commands.json
 .superpowers/
 docs/
 
+# Python
+*__pycache__
+
 # Self ignore
 .gitignore
