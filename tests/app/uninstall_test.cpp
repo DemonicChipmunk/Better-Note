@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <string>
 
 #include "bnote/app/uninstall.h"
@@ -16,5 +17,5 @@ TEST(UninstallTest, OnlyExactUNINstallConfirms) {
 TEST(UninstallTest, FindsTheRunningExecutable) {
     const std::string path = bnote::currentExecutablePath();
     EXPECT_FALSE(path.empty());
-    EXPECT_NE(path.find(".exe"), std::string::npos);
+    EXPECT_TRUE(std::filesystem::exists(path));
 }

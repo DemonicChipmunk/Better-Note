@@ -16,6 +16,8 @@ struct ScreenSize {
 
 // Owns the console for the lifetime of the object: raw keyboard input,
 // the alternate screen, and output. The previous console state is restored on destruction.
+// Windows consoles (terminal_windows.cpp) and POSIX terminals (terminal_posix.cpp) are
+// both supported; the rest of the program only sees this interface.
 class Terminal {
 public:
     Terminal();
@@ -30,10 +32,13 @@ public:
     // True if a key press is waiting, so readByte() would not block.
     bool keyAvailable() const;
 
-    // Current working directory as UTF-8 with exactly one trailing backslash.
+    // Current working directory as UTF-8, with exactly one trailing path separator
+    // ('\' on Windows, '/' on Linux).
     std::string currentDirectory() const;
 
-    // Puts UTF-8 text on the system clipboard. Returns false if that failed.
+    // Puts UTF-8 text on the system clipboard. Returns false if that failed. On POSIX
+    // terminals this uses the OSC 52 escape sequence, which only some terminal emulators
+    // support; the others ignore it, and the call still reports success.
     bool copyToClipboard(const std::string& text);
 
     // Runs `onClose` when the console window is closed, the user logs off or shuts

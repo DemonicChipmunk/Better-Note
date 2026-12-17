@@ -24,14 +24,24 @@ function(bnote_set_warnings target)
     )
 endfunction()
 
-# Terminal handling is currently Windows-only. Other platforms need their own
-# implementation of bnote::Terminal before they can be supported.
-if(NOT WIN32)
-    message(FATAL_ERROR "bnote currently supports Windows only.")
+# The terminal, file storage and uninstall code differ per platform. Each has a
+# *_windows.cpp and a *_posix.cpp file, and only the one for this platform is built.
+if(WIN32)
+    set(BNOTE_PLATFORM_SOURCES
+        src/app/uninstall_windows.cpp
+        src/storage/document_store_windows.cpp
+        src/terminal/terminal_windows.cpp)
+else()
+    find_package(Threads REQUIRED)
+    set(BNOTE_PLATFORM_SOURCES
+        src/app/uninstall_posix.cpp
+        src/storage/document_store_posix.cpp
+        src/terminal/terminal_posix.cpp)
 endif()
 
 # All application logic lives in a library so the tests can link against it.
 add_library(bnote_core STATIC
+    ${BNOTE_PLATFORM_SOURCES}
     src/app/file_deletion.cpp
     src/app/session.cpp
     src/app/uninstall.cpp
@@ -48,13 +58,14 @@ add_library(bnote_core STATIC
     src/storage/autosave_policy.cpp
     src/storage/document_file.cpp
     src/storage/document_name.cpp
-    src/storage/document_store.cpp
     src/storage/open_targets.cpp
     src/storage/recent_files.cpp
-    src/terminal/terminal_windows.cpp
     src/text/utf8.cpp
 )
 target_include_directories(bnote_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(NOT WIN32)
+    target_link_libraries(bnote_core PUBLIC Threads::Threads)
+endif()
 bnote_set_warnings(bnote_core)
 
 add_executable(bnote src/main.cpp)

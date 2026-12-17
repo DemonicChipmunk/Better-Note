@@ -146,6 +146,7 @@ TEST(RendererTest, UnwrappedLongLineIsScrolledSidewaysToCursor) {
 
 #include "bnote/app/session.h"
 #include "bnote/storage/document_store.h"
+#include "../support/environment.h"
 
 namespace {
 
@@ -192,17 +193,14 @@ TEST(RendererTest, NoSelectionDrawsNoReverseVideo) {
 class RendererSessionTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        char* old = nullptr;
-        std::size_t len = 0;
-        if (_dupenv_s(&old, &len, "LOCALAPPDATA") == 0 && old != nullptr) oldLocalAppData_ = old;
-        std::free(old);
+        oldStorageRoot_ = bnote_test::getEnv(bnote_test::storageEnvName());
         const std::filesystem::path dir =
             std::filesystem::temp_directory_path() / "bnote_renderer_test";
         std::filesystem::create_directories(dir);
-        _putenv_s("LOCALAPPDATA", dir.string().c_str());
+        bnote_test::setEnv(bnote_test::storageEnvName(), dir.string());
     }
     void TearDown() override {
-        _putenv_s("LOCALAPPDATA", oldLocalAppData_ ? oldLocalAppData_->c_str() : "");
+        bnote_test::setEnv(bnote_test::storageEnvName(), oldStorageRoot_);
     }
 
     void press(bnote::KeyType type, char32_t ch = U'\0') { session.handle({type, ch}); }
@@ -224,7 +222,7 @@ protected:
         return bnote::renderSession(session, {rows, cols});
     }
 
-    std::optional<std::string> oldLocalAppData_;
+    std::optional<std::string> oldStorageRoot_;
     FakeStore store;
     std::int64_t now = 1000;
     bnote::Session session{store, [this] { return now += 10; }, "C:\\work"};

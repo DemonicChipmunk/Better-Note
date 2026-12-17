@@ -14,6 +14,7 @@
 #include "bnote/storage/document_file.h"
 #include "bnote/storage/document_store.h"
 #include "bnote/text/utf8.h"
+#include "../support/environment.h"
 
 namespace {
 
@@ -52,22 +53,19 @@ public:
     int writes = 0;
 };
 
-// Points %LOCALAPPDATA% at a temporary folder so internalPathFor never touches the
+// Points the storage folder at a temporary folder so internalPathFor never touches the
 // user's real profile, and restores it afterwards.
 class SessionTest : public ::testing::Test {
 protected:
     void SetUp() override {
-        char* old = nullptr;
-        std::size_t len = 0;
-        if (_dupenv_s(&old, &len, "LOCALAPPDATA") == 0 && old != nullptr) oldLocalAppData_ = old;
-        std::free(old);
+        oldStorageRoot_ = bnote_test::getEnv(bnote_test::storageEnvName());
         const std::filesystem::path dir =
             std::filesystem::temp_directory_path() / "bnote_session_test";
         std::filesystem::create_directories(dir);
-        _putenv_s("LOCALAPPDATA", dir.string().c_str());
+        bnote_test::setEnv(bnote_test::storageEnvName(), dir.string());
     }
     void TearDown() override {
-        _putenv_s("LOCALAPPDATA", oldLocalAppData_ ? oldLocalAppData_->c_str() : "");
+        bnote_test::setEnv(bnote_test::storageEnvName(), oldStorageRoot_);
     }
 
     std::string pathFor(const std::string& name) {
@@ -88,7 +86,7 @@ protected:
     }
     std::string editorText() const { return session.editor().text(); }
 
-    std::optional<std::string> oldLocalAppData_;
+    std::optional<std::string> oldStorageRoot_;
     FakeStore store;
     std::int64_t now = 1000;
     Session session{store, [this] { return now; }, kDefaultDir};

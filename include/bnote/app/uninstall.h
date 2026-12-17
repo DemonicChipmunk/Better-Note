@@ -12,10 +12,9 @@ bool isUninstallConfirmed(const std::string& answer);
 // The full path of the running bnote.exe, or an empty string if it cannot be found.
 std::string currentExecutablePath();
 
-// Starts a hidden process that deletes `exePath` after this program exits. A running
-// executable cannot be deleted by its own process on Windows, so the helper retries for
-// a short while. Returns an empty string once the helper has started, or the reason it
-// could not start.
+// Removes `exePath`. On Windows a running program cannot delete its own file, so a hidden
+// helper process deletes it after this program exits; on Linux it is deleted at once.
+// Returns an empty string on success, or the reason it could not be removed.
 std::string deleteExecutableAfterExit(const std::string& exePath);
 
 }  // namespace bnote

@@ -221,7 +221,7 @@ int removeExecutable(const std::string& exePath) {
         std::cerr << "bnote: could not remove " << exePath << ": " << error << '\n';
         return 1;
     }
-    std::cout << "bnote will delete " << exePath << " when it exits.\n";
+    std::cout << "Removing " << exePath << ".\n";
     return 0;
 }
 
@@ -322,39 +322,44 @@ int runEditor(bool opening, const std::optional<std::string>& target) {
     redraw();
 
     while (!session.quitRequested()) {
-        std::lock_guard<std::mutex> lock(sessionMutex);
-        // The editor's view follows the console size, so wrapping and scrolling
-        // match what is on screen.
-        const bnote::ScreenSize current = terminal.size();
-        const bool resized = current.rows != screen.rows || current.cols != screen.cols;
-        screen = current;
-        session.setScreenSize(screen.rows, screen.cols);
-        bool handled = false;
-        if (terminal.keyAvailable()) {
-            const auto byte = terminal.readByte();
-            if (!byte) {
-                break; // input closed
+        bool idle = false;
+        {
+            std::lock_guard<std::mutex> lock(sessionMutex);
+            // The editor's view follows the console size, so wrapping and scrolling
+            // match what is on screen.
+            const bnote::ScreenSize current = terminal.size();
+            const bool resized = current.rows != screen.rows || current.cols != screen.cols;
+            screen = current;
+            session.setScreenSize(screen.rows, screen.cols);
+            bool handled = false;
+            if (terminal.keyAvailable()) {
+                const auto byte = terminal.readByte();
+                if (!byte) {
+                    break; // input closed
+                }
+                for (const auto& event : decoder.feed(*byte)) {
+                    session.handle(event);
+                    handled = true;
+                }
+            } else {
+                for (const auto& event : decoder.flush()) {
+                    session.handle(event);
+                    handled = true;
+                }
+                idle = !handled;
             }
-            for (const auto& event : decoder.feed(*byte)) {
-                session.handle(event);
-                handled = true;
+            if (session.quitRequested()) {
+                break;
             }
-        } else {
-            for (const auto& event : decoder.flush()) {
-                session.handle(event);
-                handled = true;
-            }
-            if (!handled) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const std::string before = session.message();
+            session.tick();
+            if (handled || resized || session.message() != before) {
+                redraw();
             }
         }
-        if (session.quitRequested()) {
-            break;
-        }
-        const std::string before = session.message();
-        session.tick();
-        if (handled || resized || session.message() != before) {
-            redraw();
+        // Sleep without holding the lock, or the close handler thread could not run.
+        if (idle) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
     terminal.setCloseHandler(nullptr);

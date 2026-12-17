@@ -26,7 +26,8 @@ public:
     virtual void unlock(const std::string& path) { (void)path; }
 };
 
-// Real implementation (Windows file API).
+// Real implementation. The file operations are in document_store_windows.cpp or
+// document_store_posix.cpp, depending on the platform.
 class FileDocumentStore : public DocumentStore {
 public:
     ~FileDocumentStore() override;
@@ -39,16 +40,16 @@ public:
     void unlock(const std::string& path) override;
 
 private:
-    // Lock key -> Windows file handle kept open while the lock is held.
+    // Lock key -> OS file handle, kept open while the lock is held.
     std::map<std::string, void*> locks_;
 };
 
-// %LOCALAPPDATA%\bnote\documents\<name>.bnote; creates the folder if needed.
+// <storage root>/documents/<name>.bnote; creates the folder if needed.
 // Neither trims nor validates: the caller must pass a name that
 // validateInternalName accepted (already trimmed).
 std::optional<std::string> internalPathFor(const std::string& name);
 
-// %LOCALAPPDATA%\bnote\recovery\unsaved-<startedAt>.txt, for unnamed text left when
+// <storage root>/recovery/unsaved-<startedAt>.txt, for unnamed text left when
 // the console closes. Creates the folder if needed.
 std::optional<std::string> recoveryPathFor(std::int64_t startedAt);
 
@@ -62,10 +63,11 @@ std::vector<std::string> listFiles(const std::string& dir);
 bool isDirectory(const std::string& path);
 // `path` as a full path, resolving a relative one against the current folder.
 std::string absolutePath(const std::string& path);
-// %LOCALAPPDATA%\bnote\recent.txt, which holds the recent file list.
+// <storage root>/recent.txt, which holds the recent file list.
 std::optional<std::string> recentFilesPath();
 
-// %LOCALAPPDATA%\bnote, the folder that holds every file bnote saves. Creates it if needed.
+// The folder that holds every file bnote saves: %LOCALAPPDATA%\bnote on Windows,
+// $XDG_DATA_HOME/bnote (or ~/.local/share/bnote) on Linux. Creates it if needed.
 std::optional<std::string> storageRootPath();
 
 }  // namespace bnote

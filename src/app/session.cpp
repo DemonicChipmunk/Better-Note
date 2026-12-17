@@ -27,6 +27,11 @@ std::string trimmed(const std::string& s) {
 
 bool isSeparator(char c) { return c == '\\' || c == '/'; }
 
+// The separator a folder path uses: "/" for a Linux path, otherwise "\" (Windows).
+char folderSeparator(const std::string& folder) {
+    return folder.find('/') != std::string::npos ? '/' : '\\';
+}
+
 // The lines of a version's text, without the newlines. Empty text is one empty line.
 std::vector<std::string> splitLines(const std::string& text) {
     std::vector<std::string> lines;
@@ -619,7 +624,7 @@ void Session::openPrompt(SaveTarget target) {
     if (target == SaveTarget::External && !defaultDirectory_.empty()) {
         prompt_ = defaultDirectory_;
         while (!prompt_.empty() && isSeparator(prompt_.back())) prompt_.pop_back();
-        prompt_ += '\\';
+        prompt_ += folderSeparator(defaultDirectory_);
     }
     mode_ = SessionMode::NamePrompt;
 }

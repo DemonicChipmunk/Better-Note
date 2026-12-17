@@ -122,7 +122,7 @@ bnote/
 │   ├── input/               # Key events and escape sequence decoding
 │   ├── render/              # Builds the screen output
 │   ├── storage/             # Document files and the storage folder
-│   ├── terminal/            # Console handling (Windows only for now)
+│   ├── terminal/            # Console handling: one interface, Windows and POSIX versions
 │   └── version.h
 ├── src/                     # Implementation files, mirroring include/
 │   └── main.cpp             # Entry point
@@ -154,8 +154,9 @@ To remove bnote, run `bnote --uninstall` (program only) or `bnote --uninstall-cl
 ## Requirements
 
 - CMake 3.20 or newer
-- Windows (the terminal layer is Windows-only for now)
-- A C++17 compiler (MinGW g++, MSVC, or Clang)
+- Windows, or Linux with a terminal that supports ANSI escape sequences (the terminal layer and file storage have a Windows and a POSIX version)
+- A C++17 compiler (MinGW g++, MSVC, Clang, or GCC on Linux)
+- pthreads (part of any standard Linux system; CMake finds it automatically)
 - Internet access on the first configure, to download GoogleTest
 
 ## Build
@@ -167,6 +168,11 @@ cmake --build build --config Release
 
 The executable is written to `build/bnote` (or `build/Release/bnote.exe` with
 multi-config generators such as Visual Studio).
+
+On Linux, documents are stored in `$XDG_DATA_HOME/bnote` (`~/.local/share/bnote` when
+`XDG_DATA_HOME` is not set). Copy to the clipboard uses the OSC 52 escape sequence, which
+only some terminal emulators support (for example kitty, WezTerm, iTerm2, Alacritty and
+recent xterm). In other terminals the copy silently does nothing.
 
 ## Run
 
