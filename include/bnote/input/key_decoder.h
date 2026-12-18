@@ -10,6 +10,8 @@ namespace bnote {
 
 // Turns a stream of raw terminal bytes into logical key events.
 // Escape sequences and UTF-8 characters may arrive split across calls to feed().
+// Understands CSI ("ESC [") and SS3 ("ESC O") sequences; which bytes mean which key is
+// declared in key_bindings.h, so adding a shortcut does not touch this class.
 class KeyDecoder {
 public:
     std::vector<KeyEvent> feed(char c);
@@ -18,7 +20,7 @@ public:
     std::vector<KeyEvent> flush();
 
 private:
-    enum class State { Normal, Escape, Csi, Utf8 };
+    enum class State { Normal, Escape, Csi, Ss3, Utf8 };
 
     std::vector<KeyEvent> startUtf8(unsigned char lead);
 
