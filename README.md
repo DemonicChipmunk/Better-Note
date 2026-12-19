@@ -80,7 +80,8 @@ Backspace, and any other key ends it and does what it normally does.
 
 A selection, a highlight, and a selection over a highlight each look different: the
 selection is reverse video, a highlight is its color as the background, and selected
-highlighted text keeps the highlight's colors and adds reverse video and an underline.
+highlighted text is part of the selection, on the same background, with the highlight's
+color as its text and an underline.
 
 ### Jumping between highlights
 

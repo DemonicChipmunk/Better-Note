@@ -16,8 +16,8 @@ namespace bnote {
 // and place the cursor. The viewport must already contain the cursor. Text inside
 // `selection` is drawn in reverse video. Text inside `highlights` (sorted and not
 // overlapping, as Highlights keeps them) gets a background in its color; text that is both
-// selected and highlighted is drawn in the highlight's colors, reversed and underlined, so
-// all three looks can be told apart.
+// selected and highlighted is drawn in reverse video like the rest of the selection, with the
+// highlight's color as its text and underlined, so all three looks can be told apart.
 std::string renderFrame(const Layout& layout, const Viewport& viewport,
                         const std::optional<BufferRange>& selection = std::nullopt,
                         const std::vector<Highlight>& highlights = {});

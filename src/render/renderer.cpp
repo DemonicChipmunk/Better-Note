@@ -19,8 +19,9 @@ constexpr const char* kReset = "\x1b[0m";
 
 // How a character of the document is drawn: selected or not, and highlighted in a color or not.
 // All four mixes look different. A selection alone is reverse video. A highlight is its color
-// as the background with black text (white on a black highlight). Selected highlighted text
-// keeps the highlight's colors and adds reverse video and underline.
+// as the background with black text (white on a black highlight). Selected highlighted text is
+// reverse video, as any selection is, with the highlight's color as its text and underlined, so it
+// sits on the same background as the rest of the selection.
 struct CellStyle {
     bool selected = false;
     std::optional<HighlightColor> color;  // none: not highlighted
@@ -40,9 +41,12 @@ constexpr const char* kLightText = "97";   // on a black background
 // The escape sequence that starts drawing in `style`, which must not be plain.
 std::string escapeFor(const CellStyle& style) {
     if (!style.color) return kSelectionStyle;
-    const char* text = *style.color == kBlack ? kLightText : kDarkText;
-    return std::string("\x1b[") + text + ";" + std::to_string(kBackgroundBase + *style.color) +
-           (style.selected ? ";7;4m" : "m");
+    const std::string background = std::to_string(kBackgroundBase + *style.color);
+    // Reverse video swaps text and background, so setting only the color here makes it the text and
+    // leaves the terminal's own text color as the background, which is what a plain selection has.
+    // Setting a text color as well would turn it into a different background.
+    if (style.selected) return "\x1b[" + background + ";7;4m";
+    return std::string("\x1b[") + (*style.color == kBlack ? kLightText : kDarkText) + ";" + background + "m";
 }
 
 // A stretch of characters in one visual row, as indices into the row's text: [from, to).

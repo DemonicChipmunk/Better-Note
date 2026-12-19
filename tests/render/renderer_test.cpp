@@ -407,18 +407,19 @@ using bnote_test::range;
 
 // The looks, written out so these tests do not just repeat the renderer. A highlight is the
 // color as the background (40 + the color) with black text, or white text on black. A selected
-// highlight keeps those colors and adds reverse video and underline.
+// highlight is reverse video, as a selection is, with the color set and underlined: the text takes
+// the highlight's color and the background stays the one every selection has.
 constexpr const char* kHighlight = "\x1b[30;43m";               // the default: black on yellow
 constexpr const char* kSelected = "\x1b[7m";                     // a selection: reverse video
-constexpr const char* kSelectedHighlight = "\x1b[30;43;7;4m";    // both, in the default color
+constexpr const char* kSelectedHighlight = "\x1b[43;7;4m";       // both, in the default color
 constexpr const char* kReset = "\x1b[0m";
 
 // The look of a highlight, and of a selected one, for each color 0 to 7.
 constexpr const char* kHighlightByColor[8] = {"\x1b[97;40m", "\x1b[30;41m", "\x1b[30;42m", "\x1b[30;43m",
                                               "\x1b[30;44m", "\x1b[30;45m", "\x1b[30;46m", "\x1b[30;47m"};
 constexpr const char* kSelectedHighlightByColor[8] = {
-    "\x1b[97;40;7;4m", "\x1b[30;41;7;4m", "\x1b[30;42;7;4m", "\x1b[30;43;7;4m",
-    "\x1b[30;44;7;4m", "\x1b[30;45;7;4m", "\x1b[30;46;7;4m", "\x1b[30;47;7;4m"};
+    "\x1b[40;7;4m", "\x1b[41;7;4m", "\x1b[42;7;4m", "\x1b[43;7;4m",
+    "\x1b[44;7;4m", "\x1b[45;7;4m", "\x1b[46;7;4m", "\x1b[47;7;4m"};
 
 // Renders the buffer with the given selection and highlights, scrolled the way the editor does.
 std::string renderColored(const TextBuffer& buffer, const std::optional<BufferRange>& selection,
@@ -451,6 +452,16 @@ std::string join(std::initializer_list<const char*> parts) {
 TEST(RendererHighlightTest, HighlightedTextIsDrawnWithItsOwnStyle) {
     const std::string frame = renderMarked(linesBuffer({"hello"}), std::nullopt, {range(0, 1, 0, 3)});
     EXPECT_NE(frame.find(join({"h", kHighlight, "el", kReset, "lo"})), std::string::npos);
+}
+
+TEST(RendererHighlightTest, ASelectedHighlightSetsNoTextColorSoItsBackgroundIsTheSelectionsOwn) {
+    // Under reverse video a set text color becomes the background, which is what made it black.
+    const std::string frame = renderMarked(linesBuffer({"hello"}), bnote::BufferRange{{0, 0}, {0, 5}}, {range(0, 1, 0, 3)});
+    for (const char* textColor : {"\x1b[30;", "\x1b[97;", ";30;", ";97;"}) {
+        EXPECT_EQ(frame.find(textColor), std::string::npos) << textColor;
+    }
+    EXPECT_NE(frame.find(join({kSelected, "h", kReset, kSelectedHighlight, "el", kReset, kSelected, "lo"})),
+              std::string::npos);
 }
 
 TEST(RendererHighlightTest, NoHighlightsDrawsNoHighlightStyle) {
