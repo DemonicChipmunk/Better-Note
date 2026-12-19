@@ -807,3 +807,226 @@ TEST(EditorHighlightTest, TypingInsideAHighlightKeepsItsColor) {
 
     EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 7, kMagenta)}));
 }
+
+// ---- jumping to highlights ----
+
+namespace {
+
+using bnote::ColorFilter;
+using bnote::JumpTarget;
+
+// An editor holding `text` with `highlights` installed and the cursor at the start of the document.
+Editor editorWith(const std::string& text, const Marked& highlights) {
+    Editor editor;
+    editor.setText(text);
+    editor.setHighlights(highlights);
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Up, 50);
+    return editor;
+}
+
+// True when the cursor's screen row is inside the viewport.
+bool cursorVisible(const Editor& editor) {
+    const std::size_t row = editor.layout().cursor().visualRow;
+    return row >= editor.viewport().top() && row < editor.viewport().top() + editor.viewport().height();
+}
+
+} // namespace
+
+TEST(EditorJumpTest, JumpingForwardSelectsTheWholeHighlight) {
+    Editor editor = editorWith("hello big world", {mark(0, 6, 0, 9, kRed)});
+    const std::optional<JumpTarget> target = editor.jumpToHighlight(true, std::nullopt);
+
+    ASSERT_TRUE(target.has_value());
+    EXPECT_EQ(target->highlight, mark(0, 6, 0, 9, kRed));
+    EXPECT_EQ(editor.selectedText(), "big");
+    EXPECT_EQ(editor.selectionRange(), std::optional<bnote::BufferRange>(bnote_test::range(0, 6, 0, 9)));
+}
+
+TEST(EditorJumpTest, TheCursorEndsAtTheEndOfTheHighlight) {
+    Editor editor = editorWith("hello big world", {mark(0, 6, 0, 9)});
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.buffer().row(), 0u);
+    EXPECT_EQ(editor.buffer().col(), 9u);
+}
+
+TEST(EditorJumpTest, JumpingBackwardAlsoPutsTheCursorAtTheEnd) {
+    Editor editor = editorWith("hello big world", {mark(0, 6, 0, 9)});
+    press(editor, KeyType::End);
+    editor.jumpToHighlight(false, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "big");
+    EXPECT_EQ(editor.buffer().col(), 9u);
+}
+
+TEST(EditorJumpTest, StartsFromTheCursorWhenNothingIsSelected) {
+    Editor editor = editorWith("aa bb cc dd", {mark(0, 0, 0, 2), mark(0, 3, 0, 5), mark(0, 6, 0, 8)});
+    pressTimes(editor, KeyType::Right, 4);  // inside "bb"
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "cc");
+}
+
+TEST(EditorJumpTest, StartsFromTheStartOfTheSelectionWhenThereIsOne) {
+    Editor editor = editorWith("aa bb cc dd", {mark(0, 0, 0, 2), mark(0, 3, 0, 5), mark(0, 6, 0, 8)});
+    pressTimes(editor, KeyType::Right, 4);
+    pressTimes(editor, KeyType::ShiftRight, 5);  // from 4 to 9: the cursor is past "cc"
+    editor.jumpToHighlight(true, std::nullopt);
+    // The selection starts at column 4, inside "bb", so the next highlight is "cc", not one after the cursor.
+    EXPECT_EQ(editor.selectedText(), "cc");
+}
+
+TEST(EditorJumpTest, ABackwardsSelectionStartsFromItsEarlierEnd) {
+    Editor editor = editorWith("aa bb cc dd", {mark(0, 0, 0, 2), mark(0, 3, 0, 5), mark(0, 6, 0, 8)});
+    press(editor, KeyType::End);
+    pressTimes(editor, KeyType::ShiftLeft, 3);  // the selection is columns 8-11 with the cursor at its start
+    editor.jumpToHighlight(false, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "cc");
+}
+
+TEST(EditorJumpTest, TheFromArgumentOverridesTheCursor) {
+    Editor editor = editorWith("aa bb cc dd", {mark(0, 0, 0, 2), mark(0, 3, 0, 5), mark(0, 6, 0, 8)});
+    press(editor, KeyType::End);
+    editor.jumpToHighlight(true, std::nullopt, bnote::BufferPosition{0, 1});
+    EXPECT_EQ(editor.selectedText(), "bb");
+}
+
+TEST(EditorJumpTest, JumpingAgainMovesOnFromTheSelectedHighlight) {
+    Editor editor = editorWith("aa bb cc dd", {mark(0, 0, 0, 2), mark(0, 3, 0, 5), mark(0, 6, 0, 8)});
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "bb");  // from column 0, the one at column 0 is not "after"
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "cc");
+    editor.jumpToHighlight(false, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "bb");
+}
+
+TEST(EditorJumpTest, WalkingForwardVisitsEveryHighlightAndWraps) {
+    Editor editor = editorWith("one\ntwo\nthree\nfour", {mark(0, 0, 0, 3), mark(1, 0, 1, 3), mark(3, 0, 3, 4)});
+    std::vector<std::string> seen;
+    std::vector<bool> wrapped;
+    for (int i = 0; i < 4; ++i) {
+        const auto target = editor.jumpToHighlight(true, std::nullopt);
+        ASSERT_TRUE(target.has_value());
+        seen.push_back(editor.selectedText());
+        wrapped.push_back(target->wrapped);
+    }
+    // The first jump from the very start skips the highlight that starts there.
+    EXPECT_EQ(seen, (std::vector<std::string>{"two", "four", "one", "two"}));
+    EXPECT_EQ(wrapped, (std::vector<bool>{false, false, true, false}));
+}
+
+TEST(EditorJumpTest, AHighlightSpanningLinesIsSelectedWhole) {
+    Editor editor = editorWith("one\ntwo\nthree", {mark(0, 1, 2, 2)});
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "ne\ntwo\nth");
+    EXPECT_EQ(editor.buffer().row(), 2u);
+    EXPECT_EQ(editor.buffer().col(), 2u);
+}
+
+TEST(EditorJumpTest, TheFilterPicksOnlyHighlightsOfThatColor) {
+    Editor editor = editorWith("aa bb cc dd", {mark(0, 0, 0, 2, kRed), mark(0, 3, 0, 5, kGreen), mark(0, 6, 0, 8, kRed),
+                                              mark(0, 9, 0, 11, kBlue)});
+    editor.jumpToHighlight(true, ColorFilter(kBlue));
+    EXPECT_EQ(editor.selectedText(), "dd");
+    editor.jumpToHighlight(true, ColorFilter(kRed));
+    EXPECT_EQ(editor.selectedText(), "aa");  // wrapped
+    editor.jumpToHighlight(true, ColorFilter(kRed));
+    EXPECT_EQ(editor.selectedText(), "cc");
+}
+
+TEST(EditorJumpTest, NothingMatchingChangesNothing) {
+    Editor editor = editorWith("aa bb cc", {mark(0, 0, 0, 2, kRed)});
+    pressTimes(editor, KeyType::Right, 4);
+    pressTimes(editor, KeyType::ShiftRight, 2);
+    const auto selection = editor.selectionRange();
+    const std::size_t col = editor.buffer().col();
+
+    EXPECT_FALSE(editor.jumpToHighlight(true, ColorFilter(kGreen)).has_value());
+    EXPECT_FALSE(editor.jumpToHighlight(false, ColorFilter(kGreen)).has_value());
+    EXPECT_EQ(editor.selectionRange(), selection);
+    EXPECT_EQ(editor.buffer().col(), col);
+}
+
+TEST(EditorJumpTest, NoHighlightsAtAllChangesNothing) {
+    Editor editor;
+    editor.setText("hello");
+    EXPECT_FALSE(editor.jumpToHighlight(true, std::nullopt).has_value());
+    EXPECT_FALSE(editor.hasSelection());
+    EXPECT_EQ(editor.buffer().col(), 5u);
+}
+
+TEST(EditorJumpTest, JumpingDoesNotChangeTheTextOrTheHighlights) {
+    Editor editor = editorWith("aa bb cc", {mark(0, 0, 0, 2, kRed), mark(0, 3, 0, 5, kBlue)});
+    const auto before = editor.highlights().all();
+    editor.jumpToHighlight(true, std::nullopt);
+    editor.jumpToHighlight(false, ColorFilter(kRed));
+    EXPECT_EQ(editor.text(), "aa bb cc");
+    EXPECT_EQ(editor.highlights().all(), before);
+}
+
+TEST(EditorJumpTest, ScrollsAHighlightBelowTheViewIntoView) {
+    Editor editor = editorWith("0\n1\n2\n3\n4\n5\n6\n7\n8\n9", {mark(8, 0, 8, 1)});
+    editor.setViewSize(3, 40);
+    pressTimes(editor, KeyType::Up, 50);
+    ASSERT_EQ(editor.viewport().top(), 0u);
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "8");
+    EXPECT_TRUE(cursorVisible(editor));
+    EXPECT_EQ(editor.viewport().top(), 6u);
+}
+
+TEST(EditorJumpTest, ScrollsAHighlightAboveTheViewIntoView) {
+    Editor editor = editorWith("0\n1\n2\n3\n4\n5\n6\n7\n8\n9", {mark(1, 0, 1, 1)});
+    editor.setViewSize(3, 40);
+    pressTimes(editor, KeyType::Down, 50);
+    ASSERT_GT(editor.viewport().top(), 1u);
+    editor.jumpToHighlight(false, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "1");
+    EXPECT_TRUE(cursorVisible(editor));
+}
+
+TEST(EditorJumpTest, ScrollsToAHighlightOnAWrappedRow) {
+    const std::string longLine(100, 'x');
+    Editor editor = editorWith("first\n" + longLine + "\nlast", {mark(1, 85, 1, 90)});
+    editor.setViewSize(2, 20);  // the long line wraps onto five rows
+    pressTimes(editor, KeyType::Up, 50);
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "xxxxx");
+    EXPECT_TRUE(cursorVisible(editor));
+}
+
+TEST(EditorJumpTest, ScrollsSidewaysToAHighlightFarToTheRightWhenNotWrapping) {
+    const std::string longLine(100, 'x');
+    Editor editor = editorWith(longLine, {mark(0, 90, 0, 95)});
+    editor.setViewSize(3, 20);
+    press(editor, KeyType::ToggleWrap);
+    pressTimes(editor, KeyType::Up, 50);
+    press(editor, KeyType::Home);
+    ASSERT_EQ(editor.viewport().left(), 0u);
+    editor.jumpToHighlight(true, std::nullopt);
+    const std::size_t column = editor.layout().cursor().column;
+    EXPECT_GE(column, editor.viewport().left());
+    EXPECT_LT(column, editor.viewport().left() + editor.viewport().width());
+}
+
+TEST(EditorJumpTest, WideCharactersAreCountedAsCharacters) {
+    Editor editor = editorWith("日本語 and 日本", {mark(0, 1, 0, 3), mark(0, 8, 0, 10)});
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "本語");
+    editor.jumpToHighlight(true, std::nullopt);
+    EXPECT_EQ(editor.selectedText(), "日本");
+    EXPECT_EQ(editor.buffer().col(), 10u);
+}
+
+TEST(EditorJumpTest, TypingAfterAJumpReplacesTheHighlightedText) {
+    Editor editor = editorWith("hello big world", {mark(0, 6, 0, 9)});
+    editor.jumpToHighlight(true, std::nullopt);
+    typeText(editor, "small");
+    EXPECT_EQ(editor.text(), "hello small world");
+}
+
+TEST(EditorJumpTest, TheJumpedToHighlightCanBeRecoloredAtOnce) {
+    Editor editor = editorWith("hello big world", {mark(0, 6, 0, 9)});
+    editor.jumpToHighlight(true, std::nullopt);
+    editor.recolorSelection(kBlue);
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 6, 0, 9, kBlue)}));
+}

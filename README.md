@@ -32,6 +32,7 @@ irm https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts
 | Ctrl+R         | Open version history: Tab moves between the version list and the text, Up/Down select a version or scroll the text, `r` reverts, `t` switches between the changes and the whole version, Esc closes |
 | Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |
 | F4             | Highlight the selected text (yellow), then choose its color with `r`, `g` and `b`; F4 again removes the highlight |
+| F3 / Shift+F3  | Jump to the next or previous highlight and select it (wraps around); then `r`, `g` and `b` jump only between highlights of one color, `a` goes back to all colors |
 | Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 
@@ -76,6 +77,23 @@ highlighted in yellow first.
 A selection, a highlight, and a selection over a highlight each look different: the
 selection is reverse video, a highlight is its color as the background, and selected
 highlighted text keeps the highlight's colors and adds reverse video and an underline.
+
+### Jumping between highlights
+
+F3 jumps to the next highlight and Shift+F3 to the previous one. The whole highlight is
+selected, so you can recolor it with F4 and `r`, `g`, `b` right away, and the jumps wrap
+around the ends of the document. The status bar says which one you are on ("Highlight 2 of
+5"). Jumping does not edit anything, so it also works in a document that is open read-only.
+Highlights are visited in the order they start, and a run of text in one color is one stop.
+
+To visit only one color, press `r`, `g` and `b` right after F3 or Shift+F3, the same way as
+when choosing a color: each key turns that channel on or off, starting from nothing, and the
+color has to match exactly (`r` finds red highlights but not yellow ones, `r` `g` finds
+yellow ones). Each key looks again from where you pressed F3. `a` goes back to all colors.
+While this is going on F3 and Shift+F3 keep jumping with the filter, which also stays for
+later jumps (the status bar shows it, for example "Highlight 2 of 3 (red)") until you change
+it. Any other key ends the choice and does what it normally does, and F4 starts choosing a
+color for the highlight you landed on. The filter is not saved with the document.
 
 Highlights belong to bnote documents. A plain text file opened with `--open`, or a plain-text
 copy saved with F12, has nowhere to keep them. Version history does not include highlights:

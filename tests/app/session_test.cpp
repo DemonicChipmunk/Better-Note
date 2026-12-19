@@ -1777,3 +1777,510 @@ TEST_F(SessionColorChordTest, TheChordColorKeysWorkOnASelectionThatSpansLines) {
     type("b");
     EXPECT_EQ(highlights(), (Marked{mark(0, 1, 1, 1, bnote::kMagenta)}));
 }
+
+// ---- jumping between highlights: F3, Shift+F3 and the color filter chord ----
+
+namespace {
+
+using bnote::kBlack;
+using bnote::kBlue;
+using bnote::kGreen;
+using bnote::kMagenta;
+using bnote::kRed;
+using bnote::kWhite;
+using bnote::kYellow;
+
+class SessionJumpTest : public SessionColorChordTest {
+protected:
+    // Types the lines, installs the highlights, and puts the cursor at the very start.
+    void load(const std::vector<std::string>& lines, const Marked& marks) {
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (i > 0) press(KeyType::Enter);
+            type(lines[i]);
+        }
+        session.editor().setHighlights(marks);
+        for (std::size_t i = 0; i < lines.size(); ++i) press(KeyType::Up);
+        press(KeyType::Home);
+    }
+    // "xaa", "xbb", "xcc", "xdd": a highlight on the last two characters of each, in the given colors.
+    void loadFourLines(const std::vector<bnote::HighlightColor>& colors) {
+        Marked marks;
+        for (std::size_t row = 0; row < colors.size(); ++row) marks.push_back(mark(row, 1, row, 3, colors[row]));
+        load({"xaa", "xbb", "xcc", "xdd"}, marks);
+    }
+    void next() { press(KeyType::JumpNext); }
+    void previous() { press(KeyType::JumpPrevious); }
+    std::string selected() const { return session.editor().selectedText(); }
+    bool inJumpChord() const { return has(session.shortcuts(), {"a", "All colors"}); }
+};
+
+}  // namespace
+
+TEST_F(SessionJumpTest, F3JumpsToTheNextHighlightAndSelectsIt) {
+    loadFourLines({kRed, kGreen, kBlue, kRed});
+    next();
+    EXPECT_EQ(selected(), "aa");
+    EXPECT_EQ(session.editor().buffer().row(), 0u);
+    next();
+    EXPECT_EQ(selected(), "bb");
+}
+
+TEST_F(SessionJumpTest, ShiftF3JumpsToThePreviousHighlight) {
+    loadFourLines({kRed, kGreen, kBlue, kRed});
+    press(KeyType::Down);
+    press(KeyType::Down);  // row 2, column 0
+    previous();
+    EXPECT_EQ(selected(), "bb");
+    previous();
+    EXPECT_EQ(selected(), "aa");
+}
+
+TEST_F(SessionJumpTest, TheMessageSaysWhichHighlightItIs) {
+    loadFourLines({kRed, kGreen, kBlue, kRed});
+    next();
+    EXPECT_EQ(session.message(), "Highlight 1 of 4");
+    next();
+    EXPECT_EQ(session.message(), "Highlight 2 of 4");
+    next();
+    next();
+    EXPECT_EQ(session.message(), "Highlight 4 of 4");
+}
+
+TEST_F(SessionJumpTest, WrappingForwardSaysSo) {
+    loadFourLines({kRed, kGreen});
+    next();
+    next();
+    next();
+    EXPECT_EQ(session.message(), "Wrapped to the first highlight");
+    EXPECT_EQ(selected(), "aa");
+    next();
+    EXPECT_EQ(session.message(), "Highlight 2 of 2");
+}
+
+TEST_F(SessionJumpTest, WrappingBackwardSaysSo) {
+    loadFourLines({kRed, kGreen});
+    previous();
+    EXPECT_EQ(session.message(), "Wrapped to the last highlight");
+    EXPECT_EQ(selected(), "bb");
+    previous();
+    EXPECT_EQ(session.message(), "Highlight 1 of 2");
+}
+
+TEST_F(SessionJumpTest, WithNoHighlightsItSaysSo) {
+    type("hello");
+    next();
+    EXPECT_EQ(session.message(), "No highlights.");
+    previous();
+    EXPECT_EQ(session.message(), "No highlights.");
+    EXPECT_FALSE(session.editor().hasSelection());
+}
+
+TEST_F(SessionJumpTest, WithNoHighlightsTheChordDoesNotStartSoLettersStillType) {
+    type("hello");
+    next();
+    EXPECT_FALSE(inJumpChord());
+    type("rgba");
+    EXPECT_EQ(editorText(), "hellorgba");
+}
+
+TEST_F(SessionJumpTest, ARepeatedF3WalksThroughEveryHighlightOnce) {
+    loadFourLines({kRed, kGreen, kBlue, kYellow});
+    std::vector<std::string> seen;
+    for (int i = 0; i < 4; ++i) {
+        next();
+        seen.push_back(selected() + "@" + std::to_string(session.editor().buffer().row()));
+    }
+    EXPECT_EQ(seen, (std::vector<std::string>{"aa@0", "bb@1", "cc@2", "dd@3"}));
+    next();
+    EXPECT_EQ(selected(), "aa");
+}
+
+TEST_F(SessionJumpTest, JumpingWorksInAReadOnlySession) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"xaa\nxbb", {}, {{0, 1, 0, 3, 1}, {1, 1, 1, 3, 2}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    ASSERT_TRUE(other.readOnly());
+    other.handle({KeyType::Up, U'\0'});
+    other.handle({KeyType::Home, U'\0'});
+
+    other.handle({KeyType::JumpNext, U'\0'});
+    EXPECT_EQ(other.editor().selectedText(), "aa");
+    EXPECT_EQ(other.message(), "Highlight 1 of 2");
+    // The chord keys work too: nothing is edited.
+    other.handle({KeyType::Char, U'g'});
+    EXPECT_EQ(other.editor().selectedText(), "bb");
+    EXPECT_EQ(other.editor().text(), "xaa\nxbb");
+    EXPECT_FALSE(other.hasUnsavedChanges());
+}
+
+TEST_F(SessionJumpTest, JumpingDoesNotMakeTheDocumentUnsavedOrWriteAnything) {
+    loadFourLines({kRed, kGreen});
+    saveAs("notes");
+    ASSERT_FALSE(session.hasUnsavedChanges());
+    const int writes = store.writes;
+    now = 5000;
+    next();
+    next();
+    type("g");
+    previous();
+    now = 6000;
+    session.tick();
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(store.writes, writes);
+}
+
+TEST_F(SessionJumpTest, ASavedAndReopenedDocumentCanBeWalkedThrough) {
+    loadFourLines({kRed, kGreen, kBlue});
+    saveAs("notes");
+
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    other.handle({KeyType::Up, U'\0'});
+    other.handle({KeyType::Up, U'\0'});
+    other.handle({KeyType::Up, U'\0'});
+    other.handle({KeyType::Up, U'\0'});
+    other.handle({KeyType::Home, U'\0'});
+    std::vector<std::string> seen;
+    for (int i = 0; i < 3; ++i) {
+        other.handle({KeyType::JumpNext, U'\0'});
+        seen.push_back(other.editor().selectedText());
+    }
+    EXPECT_EQ(seen, (std::vector<std::string>{"aa", "bb", "cc"}));
+}
+
+TEST_F(SessionJumpTest, APlainTextFileHasNothingToJumpTo) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    next();
+    EXPECT_EQ(session.message(), "No highlights.");
+}
+
+// ---- the color filter chord ----
+
+TEST_F(SessionJumpTest, F3StartsTheJumpChord) {
+    loadFourLines({kRed, kGreen});
+    EXPECT_FALSE(inJumpChord());
+    next();
+    EXPECT_TRUE(inJumpChord());
+    EXPECT_TRUE(has(session.shortcuts(), {"r/g/b", "Filter color"}));
+    EXPECT_TRUE(has(session.shortcuts(), {"F3", "Next"}));
+    EXPECT_TRUE(has(session.shortcuts(), {"Shift+F3", "Previous"}));
+}
+
+TEST_F(SessionJumpTest, ShiftF3StartsTheJumpChordToo) {
+    loadFourLines({kRed, kGreen});
+    previous();
+    EXPECT_TRUE(inJumpChord());
+}
+
+TEST_F(SessionJumpTest, RThenJumpsToTheNextRedHighlightOnly) {
+    loadFourLines({kGreen, kRed, kBlue, kRed});
+    next();
+    EXPECT_EQ(selected(), "aa");  // green: no filter yet
+    type("r");
+    EXPECT_EQ(selected(), "bb");
+    EXPECT_EQ(session.message(), "Highlight 1 of 2 (red)");
+}
+
+TEST_F(SessionJumpTest, TheFilterColorIsMixedFromTheChannelKeys) {
+    loadFourLines({kBlack, kRed, kGreen, kYellow});
+    session.editor().setHighlights({mark(0, 1, 0, 3, kBlack), mark(1, 1, 1, 3, kRed), mark(2, 1, 2, 3, kGreen),
+                                    mark(3, 1, 3, 3, kYellow)});
+    next();
+    type("r");
+    type("g");  // red + green: yellow
+    EXPECT_EQ(selected(), "dd");
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (yellow)");
+    type("r");  // green only
+    EXPECT_EQ(selected(), "cc");
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (green)");
+}
+
+TEST_F(SessionJumpTest, EveryOneOfTheEightColorsCanBeUsedAsAFilter) {
+    Marked marks;
+    for (int color = 0; color <= bnote::kMaxHighlightColor; ++color) {
+        marks.push_back(mark(static_cast<std::size_t>(color), 1, static_cast<std::size_t>(color), 3,
+                             static_cast<bnote::HighlightColor>(color)));
+    }
+    for (int color = 0; color <= bnote::kMaxHighlightColor; ++color) {
+        SCOPED_TRACE(color);
+        const auto c = static_cast<bnote::HighlightColor>(color);
+        session.editor().setText("xaa\nxbb\nxcc\nxdd\nxee\nxff\nxgg\nxhh");
+        session.editor().setHighlights(marks);
+        press(KeyType::Escape);
+        for (int i = 0; i < 8; ++i) press(KeyType::Up);
+        press(KeyType::Home);
+        next();
+        mix(c);
+        EXPECT_EQ(session.editor().selectionRange()->start.row, static_cast<std::size_t>(color));
+        const std::string expected = std::string("Highlight 1 of 1 (") + bnote::highlightColorName(c) + ")";
+        EXPECT_EQ(session.message(), expected);
+        press(KeyType::Escape);
+    }
+}
+
+TEST_F(SessionJumpTest, TheFilterIsExactSoRedDoesNotMatchYellowOrWhite) {
+    loadFourLines({kYellow, kWhite, kMagenta, kGreen});
+    next();
+    type("r");
+    EXPECT_EQ(session.message(), "No red highlights.");
+}
+
+TEST_F(SessionJumpTest, NoMatchKeepsTheChordSoAnotherChannelKeyCanChangeTheFilter) {
+    loadFourLines({kYellow, kGreen});
+    next();
+    type("r");
+    ASSERT_EQ(session.message(), "No red highlights.");
+    EXPECT_TRUE(inJumpChord());
+    type("r");  // red off again: black
+    EXPECT_EQ(session.message(), "No black highlights.");
+    type("g");
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (green)");
+    EXPECT_EQ(selected(), "bb");
+}
+
+TEST_F(SessionJumpTest, NoMatchLeavesTheSelectionWhereItWas) {
+    loadFourLines({kYellow, kGreen});
+    next();
+    ASSERT_EQ(selected(), "aa");
+    type("b");
+    EXPECT_EQ(session.message(), "No blue highlights.");
+    EXPECT_EQ(selected(), "aa");
+}
+
+TEST_F(SessionJumpTest, TheKeyALetsEveryColorBackIn) {
+    loadFourLines({kRed, kGreen, kBlue});
+    next();
+    type("g");
+    ASSERT_EQ(selected(), "bb");
+    type("a");
+    EXPECT_EQ(session.message(), "Highlight 1 of 3");
+    EXPECT_EQ(selected(), "aa");
+    next();
+    next();
+    EXPECT_EQ(selected(), "cc");
+}
+
+TEST_F(SessionJumpTest, TheFilterStaysForLaterF3PressesInTheSameChord) {
+    load({"xaa", "xbb", "xcc", "xdd", "xee"},
+         {mark(0, 1, 0, 3, kRed), mark(1, 1, 1, 3, kGreen), mark(2, 1, 2, 3, kRed), mark(3, 1, 3, 3, kBlue),
+          mark(4, 1, 4, 3, kRed)});
+    next();
+    type("r");
+    EXPECT_EQ(selected(), "aa");
+    next();
+    EXPECT_EQ(selected(), "cc");
+    EXPECT_EQ(session.message(), "Highlight 2 of 3 (red)");
+    next();
+    next();
+    EXPECT_EQ(session.message(), "Wrapped to the first highlight (red)");
+}
+
+TEST_F(SessionJumpTest, ShiftF3RespectsTheFilter) {
+    loadFourLines({kRed, kGreen, kRed, kBlue});
+    press(KeyType::Down);
+    press(KeyType::Down);
+    press(KeyType::Down);  // row 3
+    previous();
+    type("r");
+    EXPECT_EQ(selected(), "cc");  // the last red before the origin
+    previous();
+    EXPECT_EQ(selected(), "aa");
+    EXPECT_EQ(session.message(), "Highlight 1 of 2 (red)");
+    previous();
+    EXPECT_EQ(session.message(), "Wrapped to the last highlight (red)");
+}
+
+TEST_F(SessionJumpTest, TheFilterStaysAfterTheChordEnds) {
+    loadFourLines({kRed, kGreen, kRed});
+    next();
+    type("r");
+    press(KeyType::Escape);  // ends the chord and clears the selection
+    EXPECT_FALSE(inJumpChord());
+    press(KeyType::Home);
+    next();
+    EXPECT_EQ(session.message(), "Highlight 1 of 2 (red)");
+    next();
+    EXPECT_EQ(selected(), "cc");
+}
+
+TEST_F(SessionJumpTest, ANewChordStartsMixingAFreshFilter) {
+    loadFourLines({kRed, kGreen, kRed});
+    next();
+    type("r");
+    press(KeyType::Escape);
+    press(KeyType::Home);
+    next();            // still filtering on red
+    type("g");         // the new mix starts from nothing: green, not red + green
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (green)");
+}
+
+TEST_F(SessionJumpTest, TheFilterIsNotSavedWithTheDocument) {
+    loadFourLines({kRed, kGreen});
+    saveAs("notes");
+    next();
+    type("r");
+    press(KeyType::Escape);
+    press(KeyType::Save);
+
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    for (int i = 0; i < 4; ++i) other.handle({KeyType::Up, U'\0'});
+    other.handle({KeyType::Home, U'\0'});
+    other.handle({KeyType::JumpNext, U'\0'});
+    EXPECT_EQ(other.message(), "Highlight 1 of 2");
+}
+
+TEST_F(SessionJumpTest, EachChannelKeyJumpsFromWhereTheLastF3WasPressedNotFromTheLastLanding) {
+    // The red highlight is the first one: F3 lands on it, and "r" must still find it
+    // rather than skipping on to the next red (or wrapping round to itself).
+    loadFourLines({kRed, kGreen, kBlue});
+    next();
+    ASSERT_EQ(selected(), "aa");
+    type("r");
+    EXPECT_EQ(selected(), "aa");
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (red)");
+}
+
+TEST_F(SessionJumpTest, TheChannelKeysSearchTheDirectionOfTheLastJumpKey) {
+    loadFourLines({kRed, kGreen, kRed, kBlue});
+    press(KeyType::Down);
+    press(KeyType::Down);
+    press(KeyType::Down);  // row 3
+    previous();            // lands on "cc"
+    type("g");
+    EXPECT_EQ(selected(), "bb");
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (green)");
+}
+
+TEST_F(SessionJumpTest, AFurtherF3InTheChordMovesTheOriginSoLaterChannelKeysSearchFromThere) {
+    loadFourLines({kRed, kGreen, kBlue, kGreen});
+    next();   // "aa"
+    next();   // "bb"
+    type("g");
+    // From where the second F3 was pressed (the first highlight), the next green is "bb".
+    EXPECT_EQ(selected(), "bb");
+    next();
+    EXPECT_EQ(selected(), "dd");
+}
+
+// ---- ending the chord ----
+
+TEST_F(SessionJumpTest, AnyOtherKeyEndsTheChordAndIsHandledNormally) {
+    loadFourLines({kRed, kGreen});
+    next();
+    press(KeyType::End);
+    EXPECT_FALSE(inJumpChord());
+    EXPECT_FALSE(session.editor().hasSelection());
+    type("r");
+    EXPECT_NE(editorText().find("xaar"), std::string::npos);
+}
+
+TEST_F(SessionJumpTest, EscapeEndsTheChordAndClearsTheSelection) {
+    loadFourLines({kRed, kGreen});
+    next();
+    press(KeyType::Escape);
+    EXPECT_FALSE(inJumpChord());
+    EXPECT_FALSE(session.editor().hasSelection());
+}
+
+TEST_F(SessionJumpTest, TypingALetterThatIsNotAFilterKeyEndsTheChordAndReplacesTheSelection) {
+    loadFourLines({kRed, kGreen});
+    next();
+    type("x");
+    EXPECT_FALSE(inJumpChord());
+    EXPECT_EQ(editorText().substr(0, 2), "xx");
+    EXPECT_EQ(editorText().find("aa"), std::string::npos);
+}
+
+TEST_F(SessionJumpTest, TheChannelLettersTypeNormallyOnceTheChordIsOver) {
+    loadFourLines({kRed, kGreen});
+    next();
+    press(KeyType::End);
+    type("rgba");
+    EXPECT_NE(editorText().find("xaargba"), std::string::npos);
+}
+
+TEST_F(SessionJumpTest, F4EndsTheJumpChordAndStartsTheColorChord) {
+    loadFourLines({kRed, kGreen});
+    next();
+    press(KeyType::Highlight);
+    EXPECT_FALSE(inJumpChord());
+    EXPECT_TRUE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    EXPECT_EQ(session.message(), kChordMessage);
+}
+
+TEST_F(SessionJumpTest, AJumpedToHighlightCanBeRecoloredStraightAway) {
+    loadFourLines({kRed, kGreen});
+    next();
+    press(KeyType::Highlight);
+    type("b");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 1, 0, 3, kBlue), mark(1, 1, 1, 3, kGreen)}));
+}
+
+TEST_F(SessionJumpTest, RecoloringAfterAJumpMakesTheDocumentUnsaved) {
+    loadFourLines({kRed, kGreen});
+    saveAs("notes");
+    next();
+    ASSERT_FALSE(session.hasUnsavedChanges());
+    press(KeyType::Highlight);
+    type("b");
+    EXPECT_TRUE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionJumpTest, F4AfterAJumpThatFoundNothingStillActsOnTheSelectionItKept) {
+    loadFourLines({kRed});
+    next();
+    type("g");  // no green highlights: the selection stays on the red one
+    ASSERT_EQ(session.message(), "No green highlights.");
+    press(KeyType::Highlight);
+    EXPECT_TRUE(has(session.shortcuts(), {"r/g/b", "Color"}));
+}
+
+TEST_F(SessionJumpTest, TheColorChordsF4AgainStillRemovesAfterAJump) {
+    loadFourLines({kRed, kGreen});
+    next();
+    press(KeyType::Highlight);
+    press(KeyType::Highlight);
+    EXPECT_EQ(highlights(), (Marked{mark(1, 1, 1, 3, kGreen)}));
+}
+
+TEST_F(SessionJumpTest, TheColorChordIsNotTheJumpChord) {
+    loadFourLines({kRed, kGreen, kRed});
+    next();
+    press(KeyType::Highlight);
+    next();  // F3 inside the color chord ends it, and starts a jump
+    EXPECT_TRUE(inJumpChord());
+    EXPECT_EQ(selected(), "bb");
+}
+
+TEST_F(SessionJumpTest, LettersTypeNormallyWithNoChord) {
+    type("rgba");
+    EXPECT_EQ(editorText(), "rgba");
+}
+
+// ---- the shortcut bar ----
+
+TEST_F(SessionJumpTest, TheShortcutBarOffersF3OnlyWhenThereAreHighlights) {
+    type("hello");
+    EXPECT_FALSE(has(session.shortcuts(), {"F3", "Next highlight"}));
+    session.editor().setHighlights({mark(0, 1, 0, 3)});
+    EXPECT_TRUE(has(session.shortcuts(), {"F3", "Next highlight"}));
+}
+
+TEST_F(SessionJumpTest, TheShortcutBarOffersF3InAReadOnlySession) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}, {{0, 1, 0, 3, 3}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    EXPECT_TRUE(has(other.shortcuts(), {"F3", "Next highlight"}));
+}
+
+TEST_F(SessionJumpTest, TheChordBarListsEveryKeyThatWorksInTheChord) {
+    loadFourLines({kRed, kGreen});
+    next();
+    const std::vector<bnote::Shortcut> bar = session.shortcuts();
+    EXPECT_EQ(bar, (std::vector<bnote::Shortcut>{{"r/g/b", "Filter color"}, {"a", "All colors"}, {"F3", "Next"},
+                                                 {"Shift+F3", "Previous"}, {"Esc", "Done"}}));
+}

@@ -68,3 +68,21 @@ TEST(ControlsTest, EditingListsTheColorKeysThatFollowF4) {
     }
     EXPECT_TRUE(listed);
 }
+
+TEST(ControlsTest, EditingListsTheJumpKeysAndTheirColorFilter) {
+    const auto& editing = bnote::controlSections().front();
+    bool next = false;
+    bool filter = false;
+    for (const auto& entry : editing.entries) {
+        if (entry.keys == "F3 / Shift+F3") {
+            next = true;
+            EXPECT_NE(entry.action.find("ighlight"), std::string::npos);
+        }
+        if (entry.keys == "r / g / b / a (after F3)") {
+            filter = true;
+            EXPECT_NE(entry.action.find("olor"), std::string::npos);
+        }
+    }
+    EXPECT_TRUE(next);
+    EXPECT_TRUE(filter);
+}

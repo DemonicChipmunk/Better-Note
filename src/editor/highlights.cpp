@@ -154,6 +154,54 @@ std::vector<Highlight> Highlights::fitted(std::vector<Highlight> highlights,
     return highlights;
 }
 
+namespace {
+
+// A test for the highlights a jump with `filter` visits.
+auto passes(const ColorFilter& filter) {
+    return [filter](const Highlight& highlight) { return !filter || highlight.color == *filter; };
+}
+
+// The place of `highlights[at]` among the highlights `filter` lets through, counting from 1.
+std::size_t placeAmong(const std::vector<Highlight>& highlights, std::size_t at, const ColorFilter& filter) {
+    const auto through = highlights.begin() + static_cast<std::ptrdiff_t>(at) + 1;
+    return static_cast<std::size_t>(std::count_if(highlights.begin(), through, passes(filter)));
+}
+
+} // namespace
+
+std::size_t Highlights::count(const ColorFilter& filter) const {
+    return static_cast<std::size_t>(std::count_if(highlights_.begin(), highlights_.end(), passes(filter)));
+}
+
+std::optional<JumpTarget> Highlights::next(const BufferPosition& from, const ColorFilter& filter) const {
+    // The highlights are sorted by start, so everything from `first` on starts after `from`.
+    const auto first = std::upper_bound(highlights_.begin(), highlights_.end(), from, startsAfter);
+    auto found = std::find_if(first, highlights_.end(), passes(filter));
+    const bool wrapped = found == highlights_.end();
+    if (wrapped) {
+        found = std::find_if(highlights_.begin(), first, passes(filter));
+        if (found == first) return std::nullopt;
+    }
+    const auto at = static_cast<std::size_t>(found - highlights_.begin());
+    return JumpTarget{*found, placeAmong(highlights_, at, filter), wrapped};
+}
+
+std::optional<JumpTarget> Highlights::previous(const BufferPosition& from, const ColorFilter& filter) const {
+    // Everything before `end` starts before `from`.
+    const auto end = std::lower_bound(highlights_.begin(), highlights_.end(), from,
+                                      [](const Highlight& h, const BufferPosition& position) { return h.range.start < position; });
+    const auto matching = passes(filter);
+    // Searching backwards: the reverse iterators run from the last highlight before `from` down to the first.
+    auto found = std::find_if(std::make_reverse_iterator(end), highlights_.rend(), matching);
+    const bool wrapped = found == highlights_.rend();
+    if (wrapped) {
+        found = std::find_if(highlights_.rbegin(), std::make_reverse_iterator(end), matching);
+        if (found == std::make_reverse_iterator(end)) return std::nullopt;
+    }
+    const auto at = static_cast<std::size_t>(highlights_.rend() - found) - 1;
+    return JumpTarget{*found, placeAmong(highlights_, at, filter), wrapped};
+}
+
 void Highlights::onInsert(BufferPosition at, BufferPosition end) {
     if (!(at < end)) return;
     const bool addsLines = end.row != at.row;

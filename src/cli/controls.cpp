@@ -29,6 +29,8 @@ const std::vector<ControlSection>& controlSections() {
             {"Ctrl+F", "Find text"},
             {"F4", "Highlight the selected text in yellow (kept with the document); then r / g / b change its color, or F4 again removes the highlight"},
             {"r / g / b (after F4)", "Mix the highlight color: each key turns red, green or blue on or off, giving all eight mixes; any other key ends it"},
+            {"F3 / Shift+F3", "Jump to the next or previous highlight and select it (wraps around); also works in a read-only document"},
+            {"r / g / b / a (after F3)", "Jump only between highlights of one color: r, g and b mix the color to look for, a goes back to all colors, F3 / Shift+F3 keep jumping; any other key ends it"},
             {"Ctrl+Q", "Quit (with unsaved changes, press it twice)"},
         }},
         {"Name prompt (saving a new document or a plain-text copy)", {

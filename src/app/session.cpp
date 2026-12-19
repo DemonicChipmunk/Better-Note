@@ -143,7 +143,15 @@ void Session::setScreenSize(std::size_t rows, std::size_t cols) {
 std::vector<Shortcut> Session::shortcuts() const {
     switch (mode_) {
     case SessionMode::Editing: {
-        if (chord_ == Chord::Color) return {{"r/g/b", "Color"}, {"F4", "Remove"}, {"Esc", "Done"}};
+        switch (chord_) {
+        case Chord::Color:
+            return {{"r/g/b", "Color"}, {"F4", "Remove"}, {"Esc", "Done"}};
+        case Chord::Jump:
+            return {{"r/g/b", "Filter color"}, {"a", "All colors"}, {"F3", "Next"}, {"Shift+F3", "Previous"},
+                    {"Esc", "Done"}};
+        case Chord::None:
+            break;
+        }
         std::vector<Shortcut> keys;
         if (!readOnly_) keys.push_back({"F2", "Save"});
         keys.insert(keys.end(), {
@@ -153,6 +161,7 @@ std::vector<Shortcut> Session::shortcuts() const {
             {"Ctrl+W", editor_.wrapping() ? "Wrap: on" : "Wrap: off"},
             {"Shift+Arrows", "Select"},
         });
+        if (!editor_.highlights().empty()) keys.push_back({"F3", "Next highlight"});
         if (editor_.hasSelection()) {
             if (!readOnly_ && keepsHighlights()) keys.push_back({"F4", "Highlight"});
             keys.push_back({"Ctrl+C", "Copy"});
@@ -225,7 +234,7 @@ void Session::tick() {
 void Session::handleEditing(const KeyEvent& event) {
     // Any key ends a chord unless the chord takes it.
     const Chord chord = std::exchange(chord_, Chord::None);
-    if (chord == Chord::Color && continueColorChord(event)) return;
+    if (chord != Chord::None && continueChord(chord, event)) return;
 
     const bool changesText = event.type == KeyType::Char || event.type == KeyType::Enter ||
                              event.type == KeyType::Backspace || event.type == KeyType::Save ||
@@ -277,6 +286,10 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::Highlight:
         startColorChord();
         return;
+    case KeyType::JumpNext:
+    case KeyType::JumpPrevious:
+        startJump(event.type == KeyType::JumpNext);
+        return;
     case KeyType::Char:
     case KeyType::Enter:
     case KeyType::Backspace:
@@ -303,8 +316,6 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::ShiftWordRight:
     case KeyType::ToggleWrap:
     case KeyType::Escape:
-    case KeyType::JumpNext:      // not wired up yet
-    case KeyType::JumpPrevious:
     case KeyType::Unknown:
         editor_.handle(event);
         return;
@@ -759,6 +770,11 @@ static std::optional<HighlightColor> colorChannelFor(const KeyEvent& event) {
     }
 }
 
+// `color` with `channel` turned on if it was off, or off if it was on. No color yet counts as black.
+static HighlightColor mixed(const std::optional<HighlightColor>& color, HighlightColor channel) {
+    return static_cast<HighlightColor>(color.value_or(kBlack) ^ channel);
+}
+
 // A plain text file has nowhere to put highlights; every other document does.
 bool Session::keepsHighlights() const { return !internalPath_.empty() || externalPath_.empty(); }
 
@@ -777,11 +793,20 @@ void Session::startColorChord() {
     if (!internalPath_.empty()) autosave_.noteEdit(clock_());
 }
 
+bool Session::continueChord(Chord chord, const KeyEvent& event) {
+    switch (chord) {
+    case Chord::Color: return continueColorChord(event);
+    case Chord::Jump:  return continueJumpChord(event);
+    case Chord::None:  break;
+    }
+    return false;
+}
+
 bool Session::continueColorChord(const KeyEvent& event) {
     if (event.type == KeyType::Highlight) {
         editor_.removeHighlightsInSelection();  // the chord is over
     } else if (const std::optional<HighlightColor> channel = colorChannelFor(event)) {
-        chordColor_ = static_cast<HighlightColor>(chordColor_.value_or(kBlack) ^ *channel);
+        chordColor_ = mixed(chordColor_, *channel);
         editor_.recolorSelection(*chordColor_);
         chord_ = Chord::Color;
         message_ = colorChordMessage();
@@ -790,6 +815,46 @@ bool Session::continueColorChord(const KeyEvent& event) {
     }
     if (!internalPath_.empty()) autosave_.noteEdit(clock_());
     return true;
+}
+
+void Session::startJump(bool forward) {
+    chordColor_.reset();
+    jump(forward, editor_.jumpOrigin());
+}
+
+bool Session::continueJumpChord(const KeyEvent& event) {
+    if (event.type == KeyType::JumpNext || event.type == KeyType::JumpPrevious) {
+        jump(event.type == KeyType::JumpNext, editor_.jumpOrigin());
+    } else if (const std::optional<HighlightColor> channel = colorChannelFor(event)) {
+        chordColor_ = mixed(chordColor_, *channel);
+        jumpFilter_ = chordColor_;
+        jump(jumpForward_, jumpOrigin_);
+    } else if (event.type == KeyType::Char && event.ch == U'a') {
+        chordColor_.reset();
+        jumpFilter_.reset();
+        jump(jumpForward_, jumpOrigin_);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void Session::jump(bool forward, const BufferPosition& origin) {
+    jumpOrigin_ = origin;
+    jumpForward_ = forward;
+    const std::optional<JumpTarget> target = editor_.jumpToHighlight(forward, jumpFilter_, origin);
+    message_ = jumpMessage(target, forward);
+    // With no highlights in the document there is nothing to filter, so the letters stay letters.
+    if (!editor_.highlights().empty()) chord_ = Chord::Jump;
+}
+
+std::string Session::jumpMessage(const std::optional<JumpTarget>& target, bool forward) const {
+    const std::string color = jumpFilter_ ? highlightColorName(*jumpFilter_) : "";
+    if (!target) return color.empty() ? "No highlights." : "No " + color + " highlights.";
+    const std::string filtered = color.empty() ? "" : " (" + color + ")";
+    if (target->wrapped) return std::string("Wrapped to the ") + (forward ? "first" : "last") + " highlight" + filtered;
+    return "Highlight " + std::to_string(target->index) + " of " +
+           std::to_string(editor_.highlights().count(jumpFilter_)) + filtered;
 }
 
 std::string Session::colorChordMessage() const {

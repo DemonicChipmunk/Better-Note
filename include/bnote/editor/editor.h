@@ -54,6 +54,13 @@ public:
     bool recolorSelection(HighlightColor color);
     // Removes the highlights from the selected text.
     bool removeHighlightsInSelection();
+    // Where a jump starts from: the start of the selection, or the cursor if nothing is selected.
+    BufferPosition jumpOrigin() const;
+    // Selects the next (or previous) highlight matching `filter`, wrapping around the document,
+    // with the cursor at its end, and scrolls it into view. It starts from `from`, or from
+    // jumpOrigin(). Returns where it landed, or nothing, changing nothing, when no highlight matches.
+    std::optional<JumpTarget> jumpToHighlight(bool forward, const ColorFilter& filter,
+                                              std::optional<BufferPosition> from = std::nullopt);
     // Replaces the highlights, cut to fit the document. Call after setText: setText clears them.
     void setHighlights(std::vector<Highlight> highlights);
     // The highlighted ranges. They move with the text as it is edited.
@@ -68,6 +75,8 @@ private:
     void moveVertically(bool up);
     void moveCursor(const KeyEvent& event);
     void deleteSelection();
+    // Selects `range`, with the cursor at its end, and scrolls it into view.
+    void selectRange(const BufferRange& range);
     void indent();
     void outdent();
     static std::size_t lastRowOf(const BufferRange& range);

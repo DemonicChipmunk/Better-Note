@@ -2,6 +2,7 @@
 #define BNOTE_EDITOR_HIGHLIGHTS_H
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,6 +20,18 @@ struct Highlight {
     bool operator==(const Highlight& other) const {
         return range == other.range && color == other.color;
     }
+};
+
+// Which highlights a jump visits: only those of this exact color, or every highlight when empty.
+// Black (0) is a color like the others, so "no filter" is not the same as the filter 0.
+using ColorFilter = std::optional<HighlightColor>;
+
+// Where a jump lands: a highlight, its place among the highlights the jump visits (counting
+// from 1), and whether the jump went past the end (or start) of the document to get there.
+struct JumpTarget {
+    Highlight highlight;
+    std::size_t index;
+    bool wrapped;
 };
 
 // The parts of a document the user has highlighted, each in one color. Knows nothing about keys
@@ -53,6 +66,16 @@ public:
     // color are joined.
     static std::vector<Highlight> fitted(std::vector<Highlight> highlights,
                                          const std::vector<std::string>& lines);
+    // How many highlights a jump with `filter` visits.
+    std::size_t count(const ColorFilter& filter) const;
+    // The first highlight that starts after `from`, or the first one of all if there is none
+    // (then `wrapped` is set). Only highlights matching `filter` are considered. Empty when
+    // none matches. A highlight that starts at `from` is not "after" it, so repeating the jump
+    // from where the last one landed moves on.
+    std::optional<JumpTarget> next(const BufferPosition& from, const ColorFilter& filter) const;
+    // The last highlight that starts before `from`, or the last one of all if there is none.
+    std::optional<JumpTarget> previous(const BufferPosition& from, const ColorFilter& filter) const;
+
     // Replaces the highlights with `highlights` fitted to the document. Used when one is opened.
     void set(std::vector<Highlight> highlights, const std::vector<std::string>& lines) {
         highlights_ = fitted(std::move(highlights), lines);

@@ -117,6 +117,12 @@ public:
     bool hasUnsavedChanges() const;
 
 private:
+    // A chord is a key that makes the next few keys mean something else for as long as they
+    // keep coming; any other key ends it and is handled as usual.
+    //   Color: after F4, r / g / b mix the color of the highlight, and F4 removes it.
+    //   Jump:  after F3 or Shift+F3, r / g / b mix the color of the highlights to jump between,
+    //          a goes back to all colors, and F3 / Shift+F3 keep jumping.
+    enum class Chord { None, Color, Jump };
     void handleEditing(const KeyEvent& event);
     void handlePrompt(const KeyEvent& event);
     void handleHistory(const KeyEvent& event);
@@ -146,9 +152,16 @@ private:
     bool keepsHighlights() const;
     // F4: highlights the selection and starts the color chord.
     void startColorChord();
-    // The color chord's next key. Returns false, doing nothing, if `event` is not part of it.
+    // The next key of the active chord. Returns false, doing nothing, if `event` is not part of it.
+    bool continueChord(Chord chord, const KeyEvent& event);
     bool continueColorChord(const KeyEvent& event);
     std::string colorChordMessage() const;
+    // F3 and Shift+F3: jump to the next or previous highlight and start the jump chord.
+    void startJump(bool forward);
+    bool continueJumpChord(const KeyEvent& event);
+    // Jumps from `origin` with the current filter, and says what happened.
+    void jump(bool forward, const BufferPosition& origin);
+    std::string jumpMessage(const std::optional<JumpTarget>& target, bool forward) const;
 
     // Saves to the chosen target. Returns false (and sets the message) on failure.
     bool save();
@@ -175,13 +188,17 @@ private:
     std::string message_;
     std::size_t selection_ = 0;
 
-    // A chord is a key that makes the next few keys mean something else for as long as they
-    // keep coming; any other key ends it and is handled as usual.
-    //   Color: after F4, r / g / b mix the color of the highlight, and F4 removes it.
-    enum class Chord { None, Color };
     Chord chord_ = Chord::None;
-    // The color the chord has mixed so far; none until the first key.
+    // The color the active chord has mixed so far (the color being given, or the color being
+    // looked for); none until the first key.
     std::optional<HighlightColor> chordColor_;
+
+    // Which highlights F3 and Shift+F3 visit. It lasts until it is changed, but is not saved.
+    ColorFilter jumpFilter_;
+    // Where the last jump key was pressed and which way it went, so that choosing another
+    // filter looks again from there rather than from where that jump landed.
+    BufferPosition jumpOrigin_{0, 0};
+    bool jumpForward_ = true;
 
     std::string internalPath_;  // empty until a name is chosen
     std::string externalPath_;  // empty until a file is chosen

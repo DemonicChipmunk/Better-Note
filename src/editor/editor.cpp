@@ -89,6 +89,28 @@ bool Editor::removeHighlightsInSelection() {
     return changeSelectionHighlights([this](const BufferRange& r) { highlights_.remove(r); });
 }
 
+BufferPosition Editor::jumpOrigin() const {
+    const std::optional<BufferRange> selection = selectionRange();
+    return selection ? selection->start : BufferPosition{buffer_.row(), buffer_.col()};
+}
+
+std::optional<JumpTarget> Editor::jumpToHighlight(bool forward, const ColorFilter& filter,
+                                                  std::optional<BufferPosition> from) {
+    const BufferPosition origin = from ? *from : jumpOrigin();
+    const std::optional<JumpTarget> target =
+        forward ? highlights_.next(origin, filter) : highlights_.previous(origin, filter);
+    if (target) selectRange(target->highlight.range);
+    return target;
+}
+
+void Editor::selectRange(const BufferRange& range) {
+    buffer_.moveTo(range.end.row, range.end.col);
+    selecting_ = true;
+    anchorRow_ = range.start.row;
+    anchorCol_ = range.start.col;
+    updateView();
+}
+
 void Editor::setHighlights(std::vector<Highlight> highlights) {
     highlights_.set(std::move(highlights), buffer_.lines());
 }
@@ -132,11 +154,7 @@ Editor::FindResult Editor::selectMatch(const std::string& query, bool skipCurren
 
         const std::size_t startCol = codePointCount(std::string_view(line).substr(0, at));
         const std::size_t endCol = startCol + codePointCount(query);
-        buffer_.moveTo(lineRow, endCol);
-        selecting_ = true;
-        anchorRow_ = lineRow;
-        anchorCol_ = startCol;
-        updateView();
+        selectRange({{lineRow, startCol}, {lineRow, endCol}});
         return row + step >= count ? FindResult::Wrapped : FindResult::Found;
     }
     return FindResult::NotFound;
