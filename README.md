@@ -31,8 +31,8 @@ irm https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
 | Ctrl+R         | Open version history: Tab moves between the version list and the text, Up/Down select a version or scroll the text, `r` reverts, `t` switches between the changes and the whole version, Esc closes |
 | Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |
-| F4             | Highlight the selected text (yellow), then choose its color with `r`, `g` and `b`; F4 again removes the highlight |
-| F3 / Shift+F3  | Jump to the next or previous highlight and select it (wraps around); then `r`, `g` and `b` jump only between highlights of one color, `a` goes back to all colors |
+| F4             | Highlight the selected text (yellow); hold F4 and press `r`, `g` and `b` to choose its color, or Backspace to remove the highlight |
+| F3 / Shift+F3  | Jump to the next or previous highlight and select it (wraps around); hold F3 and press `r`, `g` and `b` to jump only between highlights of one color, `a` for all colors again |
 | Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 
@@ -57,22 +57,26 @@ it again.
 
 ### Colors
 
-A new highlight is yellow. Right after F4, the keys `r`, `g` and `b` change the color of
+A new highlight is yellow. While you hold F4, the keys `r`, `g` and `b` change the color of
 the selected highlighted text: each one turns that channel (red, green or blue) on or off,
 starting from black, so all eight mixes are possible:
 
-| Keys after F4 | Color   |     | Keys after F4 | Color   |
+| Keys with F4  | Color   |     | Keys with F4  | Color   |
 |---------------|---------|-----|---------------|---------|
 | `r`           | red     |     | `r` `b`       | magenta |
 | `g`           | green   |     | `g` `b`       | cyan    |
 | `b`           | blue    |     | `r` `g` `b`   | white   |
 | `r` `g`       | yellow  |     | `r` `r`       | black   |
 
-The color changes as you press each key. Any other key ends the choice and does what it
-normally does, and pressing F4 again while choosing removes the highlights in the
-selection. F4 on a selection that is already highlighted starts choosing without changing
-anything. Recoloring part of a highlight splits it; text that was not highlighted is
-highlighted in yellow first.
+The color changes as you press each key. Backspace, pressed while F4 is held, removes the
+highlights in the selection. F4 on a selection that is already highlighted changes nothing
+until you press one of those keys. Recoloring part of a highlight splits it; text that was
+not highlighted is highlighted in yellow first.
+
+Holding a key is only possible where the terminal says when a key is let go, which is the
+case in the Windows console and Windows Terminal. Other terminals cannot tell, so there F4 is
+tapped and the keys follow it: the choice goes on for as long as you press `r`, `g`, `b` or
+Backspace, and any other key ends it and does what it normally does.
 
 A selection, a highlight, and a selection over a highlight each look different: the
 selection is reverse video, a highlight is its color as the background, and selected
@@ -86,14 +90,15 @@ around the ends of the document. The status bar says which one you are on ("High
 5"). Jumping does not edit anything, so it also works in a document that is open read-only.
 Highlights are visited in the order they start, and a run of text in one color is one stop.
 
-To visit only one color, press `r`, `g` and `b` right after F3 or Shift+F3, the same way as
+To visit only one color, hold F3 or Shift+F3 and press `r`, `g` and `b`, the same way as
 when choosing a color: each key turns that channel on or off, starting from nothing, and the
 color has to match exactly (`r` finds red highlights but not yellow ones, `r` `g` finds
 yellow ones). Each key looks again from where you pressed F3. `a` goes back to all colors.
-While this is going on F3 and Shift+F3 keep jumping with the filter, which also stays for
-later jumps (the status bar shows it, for example "Highlight 2 of 3 (red)") until you change
-it. Any other key ends the choice and does what it normally does, and F4 starts choosing a
-color for the highlight you landed on. The filter is not saved with the document.
+The filter stays for later jumps (the status bar shows it, for example "Highlight 2 of 3
+(red)") until you change it. Where the terminal cannot tell that F3 is held, press F3 and
+then the keys: F3 and Shift+F3 keep jumping with the filter, and any other key ends the
+choice and does what it normally does. F4 on the highlight you landed on starts choosing a
+color for it. The filter is not saved with the document.
 
 Documents saved by earlier versions open as they were: ones with no highlights stay that
 way, and highlights saved before colors existed open as yellow, which is how they looked.

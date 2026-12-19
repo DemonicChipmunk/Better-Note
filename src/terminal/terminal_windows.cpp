@@ -34,7 +34,13 @@ BOOL WINAPI consoleControl(DWORD type) {
 } // namespace
 
 struct Terminal::Impl {
-    std::deque<char> pending; // bytes waiting to be returned by readByte()
+    // A byte waiting to be returned by readByte(), with the key that was held when it was typed.
+    struct PendingByte {
+        char byte;
+        HeldKey held;
+    };
+    std::deque<PendingByte> pending;
+    HeldKey lastHeld = HeldKey::None;  // held when the byte readByte() returned last was typed
     ConsoleKeyTranslator translator;
     HANDLE output = nullptr;
     DWORD originalOutputMode = 0;
@@ -58,7 +64,12 @@ bool Terminal::Impl::pump() {
         DWORD got = 0;
         if (!ReadConsoleInputW(input, records, kBatch, &got)) return false;
         for (DWORD i = 0; i < got; ++i) {
-            if (records[i].EventType != KEY_EVENT) continue;  // mouse, focus and resize records
+            if (records[i].EventType == FOCUS_EVENT) {
+                // A key let go while another window had the focus is never reported to this one.
+                translator.reset();
+                continue;
+            }
+            if (records[i].EventType != KEY_EVENT) continue;  // mouse and resize records
             const KEY_EVENT_RECORD& event = records[i].Event.KeyEvent;
             const DWORD state = event.dwControlKeyState;
             ConsoleKey key;
@@ -69,7 +80,8 @@ bool Terminal::Impl::pump() {
             key.ctrl = (state & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
             key.alt = (state & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
             key.repeat = event.wRepeatCount;
-            for (char byte : translator.feed(key)) pending.push_back(byte);
+            const ConsoleKeyTranslator::Translated typed = translator.feed(key);
+            for (char byte : typed.bytes) pending.push_back({byte, typed.held});
         }
     }
 }
@@ -170,10 +182,15 @@ std::optional<char> Terminal::readByte() {
             return std::nullopt;  // the console input is gone
         }
     }
-    const char c = pending.front();
+    impl_->lastHeld = pending.front().held;
+    const char c = pending.front().byte;
     pending.pop_front();
     return c;
 }
+
+bool Terminal::reportsHeldKeys() const { return true; }
+
+HeldKey Terminal::heldWithLastByte() const { return impl_->lastHeld; }
 
 bool Terminal::keyAvailable() const {
     if (!impl_->pending.empty()) return true;

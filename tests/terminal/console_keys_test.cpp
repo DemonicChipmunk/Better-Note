@@ -12,6 +12,7 @@ namespace {
 
 using bnote::ConsoleKey;
 using bnote::ConsoleKeyTranslator;
+using bnote::HeldKey;
 using bnote::KeyDecoder;
 using bnote::KeyEvent;
 using bnote::KeyType;
@@ -57,7 +58,7 @@ ConsoleKey release(unsigned virtualKey, char16_t unit = 0) {
 
 std::string translate(const ConsoleKey& key) {
     ConsoleKeyTranslator translator;
-    return translator.feed(key);
+    return translator.feed(key).bytes;
 }
 
 std::vector<KeyEvent> decode(const std::string& bytes) {
@@ -144,8 +145,8 @@ TEST(ConsoleKeysTest, AltGrStillTypesItsCharacter) {
 
 TEST(ConsoleKeysTest, ASurrogatePairIsOneCharacter) {
     ConsoleKeyTranslator translator;
-    EXPECT_EQ(translator.feed(press(kVkPacket, 0xD83D)), "");  // high half: wait for the low half
-    EXPECT_EQ(translator.feed(press(kVkPacket, 0xDE00)), "\xF0\x9F\x98\x80");  // U+1F600
+    EXPECT_EQ(translator.feed(press(kVkPacket, 0xD83D)).bytes, "");  // high half: wait for the low half
+    EXPECT_EQ(translator.feed(press(kVkPacket, 0xDE00)).bytes, "\xF0\x9F\x98\x80");  // U+1F600
 }
 
 TEST(ConsoleKeysTest, ALoneLowSurrogateBecomesTheReplacementCharacter) {
@@ -154,8 +155,8 @@ TEST(ConsoleKeysTest, ALoneLowSurrogateBecomesTheReplacementCharacter) {
 
 TEST(ConsoleKeysTest, AHighSurrogateThatIsNotCompletedDoesNotSwallowTheNextKey) {
     ConsoleKeyTranslator translator;
-    EXPECT_EQ(translator.feed(press(kVkPacket, 0xD83D)), "");
-    EXPECT_EQ(translator.feed(press(kVkLetterA, u'a')), "\xEF\xBF\xBD" "a");
+    EXPECT_EQ(translator.feed(press(kVkPacket, 0xD83D)).bytes, "");
+    EXPECT_EQ(translator.feed(press(kVkLetterA, u'a')).bytes, "\xEF\xBF\xBD" "a");
 }
 
 TEST(ConsoleKeysTest, ACoalescedKeyIsRepeatedOncePerCount) {
@@ -232,6 +233,107 @@ TEST(ConsoleKeysTest, EveryCsiBindingCanBeProducedByAWindowsKey) {
         EXPECT_TRUE(producible.count(sequence) > 0) << "no Windows key produces ESC [ " << binding.params
                                                     << binding.terminator;
     }
+}
+
+// ---- which of F3 and F4 is held ----
+
+// The key that was held when `key` was pressed, as the translator reports it.
+HeldKey heldWhen(ConsoleKeyTranslator& translator, const ConsoleKey& key) { return translator.feed(key).held; }
+
+TEST(ConsoleKeysTest, NothingIsHeldAtFirst) {
+    ConsoleKeyTranslator translator;
+    EXPECT_EQ(heldWhen(translator, press(kVkLetterA, u'a')), HeldKey::None);
+}
+
+TEST(ConsoleKeysTest, KeysPressedWhileF4IsDownSayTheyWereTypedWithItHeld) {
+    ConsoleKeyTranslator translator;
+    translator.feed(press(kVkF4));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::Highlight);
+    EXPECT_EQ(heldWhen(translator, press(kVkDown)), HeldKey::Highlight);
+    translator.feed(release(kVkF4));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::None);
+}
+
+TEST(ConsoleKeysTest, KeysPressedWhileF3IsDownSayTheyWereTypedWithItHeld) {
+    ConsoleKeyTranslator translator;
+    translator.feed(press(kVkF3));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::Jump);
+    translator.feed(release(kVkF3));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::None);
+}
+
+TEST(ConsoleKeysTest, ShiftF3CountsAsF3Held) {
+    ConsoleKeyTranslator translator;
+    translator.feed(press(kVkF3, 0, kShift));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::Jump);
+    translator.feed(release(kVkF3));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::None);
+}
+
+TEST(ConsoleKeysTest, F4WinsWhenBothAreHeld) {
+    ConsoleKeyTranslator translator;
+    translator.feed(press(kVkF3));
+    translator.feed(press(kVkF4));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::Highlight);
+    translator.feed(release(kVkF4));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::Jump);
+}
+
+TEST(ConsoleKeysTest, TheKeyItselfIsNotReportedAsHeldWhenItIsPressed) {
+    ConsoleKeyTranslator translator;
+    const auto f4 = translator.feed(press(kVkF4));
+    EXPECT_EQ(f4.bytes, "\x1b[14~");
+    EXPECT_EQ(f4.held, HeldKey::None);
+    translator.feed(release(kVkF4));
+    const auto f3 = translator.feed(press(kVkF3));
+    EXPECT_EQ(f3.bytes, "\x1b[13~");
+    EXPECT_EQ(f3.held, HeldKey::None);
+}
+
+TEST(ConsoleKeysTest, ReleasingOtherKeysDoesNotEndTheHold) {
+    ConsoleKeyTranslator translator;
+    translator.feed(press(kVkF4));
+    translator.feed(press(0x52, u'r'));
+    translator.feed(release(0x52, u'r'));
+    EXPECT_EQ(heldWhen(translator, press(0x47, u'g')), HeldKey::Highlight);
+}
+
+TEST(ConsoleKeysTest, TheRepeatsOfAHeldFunctionKeyAreSwallowed) {
+    ConsoleKeyTranslator translator;
+    EXPECT_EQ(translator.feed(press(kVkF3)).bytes, "\x1b[13~");
+    EXPECT_EQ(translator.feed(press(kVkF3)).bytes, "");
+    EXPECT_EQ(translator.feed(press(kVkF3, 0, kShift)).bytes, "");
+    EXPECT_EQ(translator.feed(press(kVkF4)).bytes, "\x1b[14~");
+    EXPECT_EQ(translator.feed(press(kVkF4)).bytes, "");
+    translator.feed(release(kVkF4));
+    translator.feed(release(kVkF3));
+    // Pressed again after being let go, they count as new presses.
+    EXPECT_EQ(translator.feed(press(kVkF3)).bytes, "\x1b[13~");
+    EXPECT_EQ(translator.feed(press(kVkF4)).bytes, "\x1b[14~");
+}
+
+TEST(ConsoleKeysTest, ARepeatedFunctionKeyStillHoldsIt) {
+    ConsoleKeyTranslator translator;
+    translator.feed(press(kVkF4));
+    translator.feed(press(kVkF4));
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::Highlight);
+}
+
+TEST(ConsoleKeysTest, ResetForgetsWhatWasHeld) {
+    // The console window can lose the focus while a key is down, and then never says it was let go.
+    ConsoleKeyTranslator translator;
+    translator.feed(press(kVkF3));
+    translator.feed(press(kVkF4));
+    translator.reset();
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::None);
+    EXPECT_EQ(translator.feed(press(kVkF4)).bytes, "\x1b[14~");  // and the next press counts
+}
+
+TEST(ConsoleKeysTest, FunctionKeysTheEditorIgnoresAreStillTrackedAsHeld) {
+    // Ctrl+F4 produces nothing, but the key is down all the same.
+    ConsoleKeyTranslator translator;
+    EXPECT_EQ(translator.feed(press(kVkF4, 0, kCtrl)).bytes, "");
+    EXPECT_EQ(heldWhen(translator, press(0x52, u'r')), HeldKey::Highlight);
 }
 
 }  // namespace

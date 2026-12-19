@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "bnote/input/key_event.h"
+
 namespace bnote {
 
 // One key press or release from a Windows console, reduced to what the editor needs. The
@@ -23,14 +25,26 @@ struct ConsoleKey {
 // does not use produce no bytes.
 class ConsoleKeyTranslator {
 public:
-    std::string feed(const ConsoleKey& key);
+    // What one key record turned into: the bytes (none for a key the editor ignores) and the key
+    // that was held down when it was pressed.
+    struct Translated {
+        std::string bytes;
+        HeldKey held = HeldKey::None;
+    };
+
+    Translated feed(const ConsoleKey& key);
+    // Forgets which keys are held, for when the window loses the focus and never reports their release.
+    void reset();
 
 private:
+    std::string bytesFor(const ConsoleKey& key);
     // Appends the character for `unit`. A high surrogate is held back until its low half arrives.
     void appendUnit(char16_t unit, std::string& out);
     // Writes the replacement character if a high surrogate is still waiting for its other half.
     void flushHighSurrogate(std::string& out);
 
+    bool f3Down_ = false;  // F3 (with or without Shift) has been pressed and not yet let go
+    bool f4Down_ = false;
     char16_t highSurrogate_ = 0;  // first half of a character outside the Basic Multilingual Plane
 };
 

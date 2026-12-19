@@ -54,6 +54,11 @@ public:
     // but not edited or saved. Close that session and open this file again to edit.
     bool readOnly() const { return readOnly_; }
 
+    // Tells the session whether the terminal reports which of F3 and F4 is held (see
+    // Terminal::reportsHeldKeys). If so, r/g/b/a are read together with a held F3 or F4. If not, F3 and F4
+    // start a chord instead: the keys that follow them are read the same way until another key is pressed.
+    void setHoldReporting(bool reported) { holdReporting_ = reported; }
+
     void handle(const KeyEvent& event);
     void tick();  // runs autosave if due; called by the main loop
 
@@ -117,10 +122,11 @@ public:
     bool hasUnsavedChanges() const;
 
 private:
-    // A chord is a key that makes the next few keys mean something else for as long as they
-    // keep coming; any other key ends it and is handled as usual.
-    //   Color: after F4, r / g / b mix the color of the highlight, and F4 removes it.
-    //   Jump:  after F3 or Shift+F3, r / g / b mix the color of the highlights to jump between,
+    // F4 and F3 take extra keys, either together with them (the key is held down while the others
+    // are pressed) or, when the terminal cannot tell what is held, as a chord: the keys that follow
+    // are read the same way until one that is not part of it ends it and is handled as usual.
+    //   Color: with F4, r / g / b mix the color of the highlight, and Backspace removes it.
+    //   Jump:  with F3 or Shift+F3, r / g / b mix the color of the highlights to jump between,
     //          a goes back to all colors, and F3 / Shift+F3 keep jumping.
     enum class Chord { None, Color, Jump };
     void handleEditing(const KeyEvent& event);
@@ -150,15 +156,22 @@ private:
     bool dirty() const;
     // True when highlights can be saved with this document (not when it is a plain text file).
     bool keepsHighlights() const;
-    // F4: highlights the selection and starts the color chord.
-    void startColorChord();
+    // True when F4 can highlight: the document keeps highlights and this session may edit it.
+    bool canHighlight() const { return !readOnly_ && keepsHighlights(); }
+    // F4: highlights the selection, and starts the color chord if the terminal cannot report held keys.
+    void startColor();
     // The next key of the active chord. Returns false, doing nothing, if `event` is not part of it.
     bool continueChord(Chord chord, const KeyEvent& event);
-    bool continueColorChord(const KeyEvent& event);
-    std::string colorChordMessage() const;
-    // F3 and Shift+F3: jump to the next or previous highlight and start the jump chord.
+    // A key pressed while F3 or F4 is held. Returns false, doing nothing, if it means nothing there.
+    bool applyHeldKey(const KeyEvent& event);
+    // What r / g / b / Backspace do to the selected highlights, however F4 is being used. Returns
+    // false, doing nothing, for any other key.
+    bool applyColorKey(const KeyEvent& event);
+    std::string colorMessage() const;
+    // F3 and Shift+F3: jump to the next or previous highlight (and start the jump chord, if there is one).
     void startJump(bool forward);
-    bool continueJumpChord(const KeyEvent& event);
+    // What r / g / b / a / F3 do while choosing which highlights to jump between. False for any other key.
+    bool applyJumpKey(const KeyEvent& event);
     // Jumps from `origin` with the current filter, and says what happened.
     void jump(bool forward, const BufferPosition& origin);
     std::string jumpMessage(const std::optional<JumpTarget>& target, bool forward) const;
@@ -189,9 +202,9 @@ private:
     std::size_t selection_ = 0;
 
     Chord chord_ = Chord::None;
-    // The color the active chord has mixed so far (the color being given, or the color being
+    // The color mixed so far by the keys pressed with F4 or F3 (the color being given, or the color being
     // looked for); none until the first key.
-    std::optional<HighlightColor> chordColor_;
+    std::optional<HighlightColor> mixColor_;
 
     // Which highlights F3 and Shift+F3 visit. It lasts until it is changed, but is not saved.
     ColorFilter jumpFilter_;
@@ -217,6 +230,7 @@ private:
     bool quitWarned_ = false;
     bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"
     bool quit_ = false;
+    bool holdReporting_ = false;
     std::function<bool(const std::string&)> clipboard_;
 };
 

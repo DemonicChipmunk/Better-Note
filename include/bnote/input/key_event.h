@@ -1,6 +1,8 @@
 #ifndef BNOTE_INPUT_KEY_EVENT_H
 #define BNOTE_INPUT_KEY_EVENT_H
 
+#include <cstdint>
+
 namespace bnote {
 
 enum class KeyType {
@@ -39,13 +41,23 @@ enum class KeyType {
     Unknown,
 };
 
+// A key that can be held down while other keys are pressed. Only terminals that report when keys are
+// let go can say so (see Terminal::reportsHeldKeys); the others never report one.
+enum class HeldKey : std::uint8_t {
+    None,
+    Jump,       // F3 (or Shift+F3)
+    Highlight,  // F4
+};
+
 // A single logical key press. `ch` is the Unicode code point, and is only meaningful when type is Char.
+// `held` is the key that was being held down when this one was pressed.
 struct KeyEvent {
     KeyType type;
     char32_t ch = U'\0';
+    HeldKey held = HeldKey::None;
 
     bool operator==(const KeyEvent& other) const {
-        return type == other.type && ch == other.ch;
+        return type == other.type && ch == other.ch && held == other.held;
     }
     bool operator!=(const KeyEvent& other) const { return !(*this == other); }
 };

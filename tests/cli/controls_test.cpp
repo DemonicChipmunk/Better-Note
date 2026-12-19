@@ -43,7 +43,7 @@ TEST(ControlsTest, EntriesAreAlignedWithinASection) {
     EXPECT_NE(text.find(expectedStart), std::string::npos);
 }
 
-TEST(ControlsTest, EditingListsTheHighlightKeyAndHowToRemoveAHighlight) {
+TEST(ControlsTest, EditingListsTheHighlightKey) {
     const auto& editing = bnote::controlSections().front();
     ASSERT_EQ(editing.title, "Editing");
     bool listed = false;
@@ -51,19 +51,32 @@ TEST(ControlsTest, EditingListsTheHighlightKeyAndHowToRemoveAHighlight) {
         if (entry.keys == "F4") {
             listed = true;
             EXPECT_NE(entry.action.find("ighlight"), std::string::npos);
-            EXPECT_NE(entry.action.find("F4 again"), std::string::npos);
         }
     }
     EXPECT_TRUE(listed);
 }
 
-TEST(ControlsTest, EditingListsTheColorKeysThatFollowF4) {
+TEST(ControlsTest, EditingListsBackspaceWithF4AsHowToRemoveAHighlight) {
     const auto& editing = bnote::controlSections().front();
     bool listed = false;
     for (const auto& entry : editing.entries) {
-        if (entry.keys == "r / g / b (after F4)") {
+        if (entry.keys == "Backspace (with F4)") {
+            listed = true;
+            EXPECT_NE(entry.action.find("Remove"), std::string::npos);
+        }
+    }
+    EXPECT_TRUE(listed);
+}
+
+TEST(ControlsTest, EditingListsTheColorKeysUsedWithF4) {
+    const auto& editing = bnote::controlSections().front();
+    bool listed = false;
+    for (const auto& entry : editing.entries) {
+        if (entry.keys == "r / g / b (with F4)") {
             listed = true;
             EXPECT_NE(entry.action.find("olor"), std::string::npos);
+            EXPECT_NE(entry.action.find("Hold F4"), std::string::npos);
+            EXPECT_NE(entry.action.find("press F4 first"), std::string::npos);
         }
     }
     EXPECT_TRUE(listed);
@@ -78,9 +91,10 @@ TEST(ControlsTest, EditingListsTheJumpKeysAndTheirColorFilter) {
             next = true;
             EXPECT_NE(entry.action.find("ighlight"), std::string::npos);
         }
-        if (entry.keys == "r / g / b / a (after F3)") {
+        if (entry.keys == "r / g / b / a (with F3)") {
             filter = true;
             EXPECT_NE(entry.action.find("olor"), std::string::npos);
+            EXPECT_NE(entry.action.find("Hold F3"), std::string::npos);
         }
     }
     EXPECT_TRUE(next);

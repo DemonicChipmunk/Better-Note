@@ -655,3 +655,12 @@ TEST(KeyBindingsTest, SameKeyArrivingBothWaysDecodesIdentically) {
         EXPECT_TRUE(inCsi);
     }
 }
+
+TEST(KeyEventTest, WhichKeyWasHeldIsPartOfWhatMakesEventsEqual) {
+    using bnote::HeldKey;
+    const KeyEvent plain{KeyType::Char, U'r'};
+    EXPECT_EQ(plain, (KeyEvent{KeyType::Char, U'r', HeldKey::None}));
+    EXPECT_NE(plain, (KeyEvent{KeyType::Char, U'r', HeldKey::Highlight}));
+    EXPECT_NE((KeyEvent{KeyType::Char, U'r', HeldKey::Jump}), (KeyEvent{KeyType::Char, U'r', HeldKey::Highlight}));
+}
+

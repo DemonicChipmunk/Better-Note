@@ -66,7 +66,7 @@ std::string functionSequence(const FunctionKey& function, const ConsoleKey& key)
 
 }  // namespace
 
-std::string ConsoleKeyTranslator::feed(const ConsoleKey& key) {
+std::string ConsoleKeyTranslator::bytesFor(const ConsoleKey& key) {
     // Typing a character with Alt and the numeric keypad delivers it when Alt is released.
     const bool altCode = key.virtualKey == kVkMenu && key.unit != 0;
     if (!key.down && !altCode) return {};
@@ -103,6 +103,23 @@ std::string ConsoleKeyTranslator::feed(const ConsoleKey& key) {
     for (unsigned i = 0; i < key.repeat; ++i) out += once;
     return out;
 }
+
+ConsoleKeyTranslator::Translated ConsoleKeyTranslator::feed(const ConsoleKey& key) {
+    // What was held is what was down before this record, so a key never counts as held with itself.
+    Translated result;
+    result.held = f4Down_ ? HeldKey::Highlight : f3Down_ ? HeldKey::Jump : HeldKey::None;
+
+    bool* tracked = key.virtualKey == kVkF3 ? &f3Down_ : key.virtualKey == kVkF4 ? &f4Down_ : nullptr;
+    if (tracked != nullptr) {
+        const bool autoRepeat = key.down && *tracked;  // pressed again without being let go
+        *tracked = key.down;
+        if (autoRepeat) return result;
+    }
+    result.bytes = bytesFor(key);
+    return result;
+}
+
+void ConsoleKeyTranslator::reset() { f3Down_ = f4Down_ = false; }
 
 void ConsoleKeyTranslator::appendUnit(char16_t unit, std::string& out) {
     if (isLowSurrogate(unit)) {

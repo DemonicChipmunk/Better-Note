@@ -145,7 +145,7 @@ std::vector<Shortcut> Session::shortcuts() const {
     case SessionMode::Editing: {
         switch (chord_) {
         case Chord::Color:
-            return {{"r/g/b", "Color"}, {"F4", "Remove"}, {"Esc", "Done"}};
+            return {{"r/g/b", "Color"}, {"Backspace", "Remove"}, {"Esc", "Done"}};
         case Chord::Jump:
             return {{"r/g/b", "Filter color"}, {"a", "All colors"}, {"F3", "Next"}, {"Shift+F3", "Previous"},
                     {"Esc", "Done"}};
@@ -161,9 +161,18 @@ std::vector<Shortcut> Session::shortcuts() const {
             {"Ctrl+W", editor_.wrapping() ? "Wrap: on" : "Wrap: off"},
             {"Shift+Arrows", "Select"},
         });
-        if (!editor_.highlights().empty()) keys.push_back({"F3", "Next highlight"});
+        if (!editor_.highlights().empty()) {
+            keys.push_back({"F3", "Next highlight"});
+            if (holdReporting_) keys.push_back({"Hold F3 + r/g/b/a", "Filter color"});
+        }
         if (editor_.hasSelection()) {
-            if (!readOnly_ && keepsHighlights()) keys.push_back({"F4", "Highlight"});
+            if (canHighlight()) {
+                keys.push_back({"F4", "Highlight"});
+                if (holdReporting_) {
+                    keys.push_back({"Hold F4 + r/g/b", "Color"});
+                    keys.push_back({"Hold F4 + Backspace", "Remove"});
+                }
+            }
             keys.push_back({"Ctrl+C", "Copy"});
             keys.push_back({"Esc", "Clear selection"});
         } else {
@@ -232,6 +241,7 @@ void Session::tick() {
 }
 
 void Session::handleEditing(const KeyEvent& event) {
+    if (applyHeldKey(event)) return;
     // Any key ends a chord unless the chord takes it.
     const Chord chord = std::exchange(chord_, Chord::None);
     if (chord != Chord::None && continueChord(chord, event)) return;
@@ -284,7 +294,7 @@ void Session::handleEditing(const KeyEvent& event) {
         }
         return;
     case KeyType::Highlight:
-        startColorChord();
+        startColor();
         return;
     case KeyType::JumpNext:
     case KeyType::JumpPrevious:
@@ -778,7 +788,7 @@ static HighlightColor mixed(const std::optional<HighlightColor>& color, Highligh
 // A plain text file has nowhere to put highlights; every other document does.
 bool Session::keepsHighlights() const { return !internalPath_.empty() || externalPath_.empty(); }
 
-void Session::startColorChord() {
+void Session::startColor() {
     if (!keepsHighlights()) {
         message_ = "Highlights are only kept in bnote documents.";
         return;
@@ -787,29 +797,40 @@ void Session::startColorChord() {
         message_ = "Select text first (Shift+Arrows), then press F4.";
         return;
     }
-    chord_ = Chord::Color;
-    chordColor_.reset();
-    message_ = colorChordMessage();
+    if (!holdReporting_) chord_ = Chord::Color;
+    mixColor_.reset();
+    message_ = colorMessage();
     if (!internalPath_.empty()) autosave_.noteEdit(clock_());
 }
 
 bool Session::continueChord(Chord chord, const KeyEvent& event) {
     switch (chord) {
-    case Chord::Color: return continueColorChord(event);
-    case Chord::Jump:  return continueJumpChord(event);
+    case Chord::Color:
+        if (!applyColorKey(event)) return false;
+        if (event.type != KeyType::Backspace) chord_ = Chord::Color;  // removing the highlights ends it
+        return true;
+    case Chord::Jump:  return applyJumpKey(event);
     case Chord::None:  break;
     }
     return false;
 }
 
-bool Session::continueColorChord(const KeyEvent& event) {
-    if (event.type == KeyType::Highlight) {
-        editor_.removeHighlightsInSelection();  // the chord is over
+bool Session::applyHeldKey(const KeyEvent& event) {
+    switch (event.held) {
+    case HeldKey::Highlight: return canHighlight() && applyColorKey(event);
+    case HeldKey::Jump:      return !editor_.highlights().empty() && applyJumpKey(event);  // else the letters are text
+    case HeldKey::None:      break;
+    }
+    return false;
+}
+
+bool Session::applyColorKey(const KeyEvent& event) {
+    if (event.type == KeyType::Backspace) {
+        editor_.removeHighlightsInSelection();
     } else if (const std::optional<HighlightColor> channel = colorChannelFor(event)) {
-        chordColor_ = mixed(chordColor_, *channel);
-        editor_.recolorSelection(*chordColor_);
-        chord_ = Chord::Color;
-        message_ = colorChordMessage();
+        mixColor_ = mixed(mixColor_, *channel);
+        editor_.recolorSelection(*mixColor_);
+        message_ = colorMessage();
     } else {
         return false;
     }
@@ -818,19 +839,19 @@ bool Session::continueColorChord(const KeyEvent& event) {
 }
 
 void Session::startJump(bool forward) {
-    chordColor_.reset();
+    mixColor_.reset();
     jump(forward, editor_.jumpOrigin());
 }
 
-bool Session::continueJumpChord(const KeyEvent& event) {
+bool Session::applyJumpKey(const KeyEvent& event) {
     if (event.type == KeyType::JumpNext || event.type == KeyType::JumpPrevious) {
         jump(event.type == KeyType::JumpNext, editor_.jumpOrigin());
     } else if (const std::optional<HighlightColor> channel = colorChannelFor(event)) {
-        chordColor_ = mixed(chordColor_, *channel);
-        jumpFilter_ = chordColor_;
+        mixColor_ = mixed(mixColor_, *channel);
+        jumpFilter_ = mixColor_;
         jump(jumpForward_, jumpOrigin_);
     } else if (event.type == KeyType::Char && event.ch == U'a') {
-        chordColor_.reset();
+        mixColor_.reset();
         jumpFilter_.reset();
         jump(jumpForward_, jumpOrigin_);
     } else {
@@ -845,7 +866,7 @@ void Session::jump(bool forward, const BufferPosition& origin) {
     const std::optional<JumpTarget> target = editor_.jumpToHighlight(forward, jumpFilter_, origin);
     message_ = jumpMessage(target, forward);
     // With no highlights in the document there is nothing to filter, so the letters stay letters.
-    if (!editor_.highlights().empty()) chord_ = Chord::Jump;
+    if (!holdReporting_ && !editor_.highlights().empty()) chord_ = Chord::Jump;
 }
 
 std::string Session::jumpMessage(const std::optional<JumpTarget>& target, bool forward) const {
@@ -857,9 +878,10 @@ std::string Session::jumpMessage(const std::optional<JumpTarget>& target, bool f
            std::to_string(editor_.highlights().count(jumpFilter_)) + filtered;
 }
 
-std::string Session::colorChordMessage() const {
-    const std::string color = chordColor_ ? std::string(highlightColorName(*chordColor_)) + " | " : "";
-    return "Color: " + color + "r g b to mix, F4 again removes, other key done.";
+std::string Session::colorMessage() const {
+    const std::string color = mixColor_ ? std::string(highlightColorName(*mixColor_)) + " | " : "";
+    return "Color: " + color + (holdReporting_ ? "hold F4 and press r g b to mix, Backspace removes."
+                                              : "r g b to mix, Backspace removes, other key done.");
 }
 
 bool Session::save() {

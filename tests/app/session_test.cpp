@@ -1013,11 +1013,11 @@ protected:
         press(KeyType::Highlight);
         press(KeyType::Escape);
     }
-    // Removes the highlights from characters [from, to) of the current line: F4, then F4 again.
+    // Removes the highlights from characters [from, to) of the current line: F4, then Backspace.
     void unhighlight(int from, int to) {
         select(from, to);
         press(KeyType::Highlight);
-        press(KeyType::Highlight);
+        press(KeyType::Backspace);
         press(KeyType::Escape);
     }
     const Marked& highlights() const { return session.editor().highlights().all(); }
@@ -1394,10 +1394,10 @@ TEST_F(SessionHighlightTest, EditingAroundHighlightsKeepsThemAttachedToTheirText
 
 namespace {
 
-const char* const kChordMessage = "Color: r g b to mix, F4 again removes, other key done.";
+const char* const kChordMessage = "Color: r g b to mix, Backspace removes, other key done.";
 
 std::string chordMessage(const char* colorName) {
-    return std::string("Color: ") + colorName + " | r g b to mix, F4 again removes, other key done.";
+    return std::string("Color: ") + colorName + " | r g b to mix, Backspace removes, other key done.";
 }
 
 class SessionColorChordTest : public SessionHighlightTest {
@@ -1516,7 +1516,7 @@ TEST_F(SessionColorChordTest, TheShortcutBarShowsTheChordKeysWhileItIsActive) {
     EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
     press(KeyType::Highlight);
     EXPECT_TRUE(has(session.shortcuts(), {"r/g/b", "Color"}));
-    EXPECT_TRUE(has(session.shortcuts(), {"F4", "Remove"}));
+    EXPECT_TRUE(has(session.shortcuts(), {"Backspace", "Remove"}));
     EXPECT_FALSE(has(session.shortcuts(), {"F4", "Highlight"}));
 }
 
@@ -1570,37 +1570,44 @@ TEST_F(SessionColorChordTest, UppercaseChannelLettersAreNotChannelKeys) {
     EXPECT_EQ(editorText(), "R world");
 }
 
-TEST_F(SessionColorChordTest, F4AgainRemovesTheHighlightsInTheSelectionAndEndsTheChord) {
+TEST_F(SessionColorChordTest, BackspaceRemovesTheHighlightsInTheSelectionAndEndsTheChord) {
     type("hello world");
     startChord(0, 5);
     type("r");
-    press(KeyType::Highlight);
+    press(KeyType::Backspace);
     EXPECT_TRUE(highlights().empty());
+    EXPECT_EQ(editorText(), "hello world");  // the selected text is not deleted
     EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
     EXPECT_EQ(session.editor().selectedText(), "hello");
     type("g");  // the chord is over, so the selection is replaced
     EXPECT_EQ(editorText(), "g world");
 }
 
-TEST_F(SessionColorChordTest, F4AgainRemovesOnlyTheSelectedPartOfAHighlight) {
+TEST_F(SessionColorChordTest, BackspaceRemovesOnlyTheSelectedPartOfAHighlight) {
     type("hello world");
     startChord(0, 11);
     press(KeyType::Escape);
     startChord(3, 6);
-    press(KeyType::Highlight);  // the chord is active: this removes
+    press(KeyType::Backspace);
     EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 3), mark(0, 6, 0, 11)}));
 }
 
-TEST_F(SessionColorChordTest, AThirdF4HighlightsAgainAndStartsANewChord) {
+TEST_F(SessionColorChordTest, F4AgainDuringTheChordStartsAFreshChordAndKeepsTheColor) {
     type("hello world");
     startChord(0, 5);
+    type("r");
     press(KeyType::Highlight);
-    ASSERT_TRUE(highlights().empty());
-    press(KeyType::Highlight);
-    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow)}));
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kRed)}));
     EXPECT_EQ(session.message(), kChordMessage);
-    type("g");
+    type("g");  // the mix starts again from black
     EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kGreen)}));
+}
+
+TEST_F(SessionColorChordTest, TheHoldEntriesAreNotOfferedWhenTheTerminalCannotReportHeldKeys) {
+    type("hello world");
+    select(0, 5);
+    EXPECT_FALSE(has(session.shortcuts(), {"Hold F4 + r/g/b", "Color"}));
+    EXPECT_FALSE(has(session.shortcuts(), {"Hold F4 + Backspace", "Remove"}));
 }
 
 TEST_F(SessionColorChordTest, ANewChordStartsFromBlackAgain) {
@@ -2238,11 +2245,11 @@ TEST_F(SessionJumpTest, F4AfterAJumpThatFoundNothingStillActsOnTheSelectionItKep
     EXPECT_TRUE(has(session.shortcuts(), {"r/g/b", "Color"}));
 }
 
-TEST_F(SessionJumpTest, TheColorChordsF4AgainStillRemovesAfterAJump) {
+TEST_F(SessionJumpTest, TheColorChordsBackspaceStillRemovesAfterAJump) {
     loadFourLines({kRed, kGreen});
     next();
     press(KeyType::Highlight);
-    press(KeyType::Highlight);
+    press(KeyType::Backspace);
     EXPECT_EQ(highlights(), (Marked{mark(1, 1, 1, 3, kGreen)}));
 }
 
@@ -2283,6 +2290,316 @@ TEST_F(SessionJumpTest, TheChordBarListsEveryKeyThatWorksInTheChord) {
     const std::vector<bnote::Shortcut> bar = session.shortcuts();
     EXPECT_EQ(bar, (std::vector<bnote::Shortcut>{{"r/g/b", "Filter color"}, {"a", "All colors"}, {"F3", "Next"},
                                                  {"Shift+F3", "Previous"}, {"Esc", "Done"}}));
+}
+
+// ---- holding F3 or F4 on a terminal that reports which keys are held ----
+
+namespace {
+
+using bnote::HeldKey;
+
+const char* const kHoldMessage = "Color: hold F4 and press r g b to mix, Backspace removes.";
+
+std::string holdMessage(const char* colorName) {
+    return std::string("Color: ") + colorName + " | hold F4 and press r g b to mix, Backspace removes.";
+}
+
+class SessionHoldTest : public SessionJumpTest {
+protected:
+    void SetUp() override {
+        SessionJumpTest::SetUp();
+        session.setHoldReporting(true);
+    }
+    // A key pressed while `held` is down.
+    void pressHeld(HeldKey held, KeyType type, char32_t ch = U'\0') { session.handle(KeyEvent{type, ch, held}); }
+    void typeHeld(HeldKey held, const std::string& text) {
+        for (char32_t cp : bnote::toCodePoints(text)) pressHeld(held, KeyType::Char, cp);
+    }
+    // Selects characters [from, to) of the current line and presses F4. F4 is then "held" for the
+    // calls to typeHeld(HeldKey::Highlight, ...) that follow.
+    void pressF4On(int from, int to) {
+        select(from, to);
+        press(KeyType::Highlight);
+    }
+    // Types the keys of `color` while F4 is held.
+    void mixHeld(bnote::HighlightColor color) {
+        if (color == bnote::kBlack) {
+            typeHeld(HeldKey::Highlight, "rr");
+            return;
+        }
+        if (color & bnote::kRedChannel) typeHeld(HeldKey::Highlight, "r");
+        if (color & bnote::kGreenChannel) typeHeld(HeldKey::Highlight, "g");
+        if (color & bnote::kBlueChannel) typeHeld(HeldKey::Highlight, "b");
+    }
+};
+
+}  // namespace
+
+TEST_F(SessionHoldTest, F4HighlightsTheSelectionAndSaysHowToChooseTheColor) {
+    type("hello world");
+    pressF4On(0, 5);
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow)}));
+    EXPECT_EQ(session.message(), kHoldMessage);
+}
+
+TEST_F(SessionHoldTest, F4DoesNotStartAChordSoTheLettersStayLettersUnlessF4IsHeld) {
+    type("hello world");
+    pressF4On(0, 5);
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    type("r");  // F4 is not held
+    EXPECT_EQ(editorText(), "r world");
+}
+
+TEST_F(SessionHoldTest, HoldingF4AndPressingAChannelKeyRecolorsTheSelection) {
+    type("hello world");
+    pressF4On(0, 5);
+    typeHeld(HeldKey::Highlight, "r");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kRed)}));
+    typeHeld(HeldKey::Highlight, "g");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow)}));
+    typeHeld(HeldKey::Highlight, "b");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kWhite)}));
+    EXPECT_EQ(editorText(), "hello world");  // the keys are not typed
+    EXPECT_EQ(session.editor().selectedText(), "hello");
+}
+
+TEST_F(SessionHoldTest, EveryOneOfTheEightColorsCanBeReachedByHolding) {
+    for (int color = 0; color <= bnote::kMaxHighlightColor; ++color) {
+        SCOPED_TRACE(color);
+        const auto c = static_cast<bnote::HighlightColor>(color);
+        session.editor().setText("hello world");
+        session.editor().setHighlights({});
+        pressF4On(0, 5);
+        mixHeld(c);
+        EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, c)}));
+        press(KeyType::Escape);
+    }
+}
+
+TEST_F(SessionHoldTest, EachNewF4PressStartsMixingFromBlackAgain) {
+    type("hello world");
+    pressF4On(0, 5);
+    typeHeld(HeldKey::Highlight, "r");
+    press(KeyType::Highlight);  // F4 let go and pressed again
+    typeHeld(HeldKey::Highlight, "g");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kGreen)}));
+}
+
+TEST_F(SessionHoldTest, TheMessageNamesTheColor) {
+    type("hello world");
+    pressF4On(0, 5);
+    typeHeld(HeldKey::Highlight, "r");
+    EXPECT_EQ(session.message(), holdMessage("red"));
+    typeHeld(HeldKey::Highlight, "g");
+    EXPECT_EQ(session.message(), holdMessage("yellow"));
+}
+
+TEST_F(SessionHoldTest, HoldingF4AndPressingBackspaceRemovesTheHighlights) {
+    type("hello world");
+    pressF4On(0, 5);
+    typeHeld(HeldKey::Highlight, "r");
+    pressHeld(HeldKey::Highlight, KeyType::Backspace);
+    EXPECT_TRUE(highlights().empty());
+    EXPECT_EQ(editorText(), "hello world");  // the selected text is not deleted
+    EXPECT_EQ(session.editor().selectedText(), "hello");
+}
+
+TEST_F(SessionHoldTest, HoldingF4AndPressingBackspaceRemovesOnlyTheSelectedPart) {
+    type("hello world");
+    pressF4On(0, 11);
+    press(KeyType::Escape);
+    pressF4On(3, 6);
+    pressHeld(HeldKey::Highlight, KeyType::Backspace);
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 3), mark(0, 6, 0, 11)}));
+}
+
+TEST_F(SessionHoldTest, ABackspaceWithoutF4HeldStillDeletesText) {
+    type("hello");
+    pressF4On(0, 2);
+    press(KeyType::Backspace);
+    EXPECT_EQ(editorText(), "llo");
+}
+
+TEST_F(SessionHoldTest, OtherKeysPressedWhileF4IsHeldDoWhatTheyAlwaysDo) {
+    type("hello world");
+    pressF4On(0, 5);
+    typeHeld(HeldKey::Highlight, "x");
+    EXPECT_EQ(editorText(), "x world");
+    EXPECT_TRUE(highlights().empty());  // the highlighted text was replaced
+    pressHeld(HeldKey::Highlight, KeyType::End);
+    EXPECT_FALSE(session.editor().hasSelection());
+}
+
+TEST_F(SessionHoldTest, ChannelKeysTypeNormallyWithNothingHeld) {
+    type("rgba");
+    EXPECT_EQ(editorText(), "rgba");
+}
+
+TEST_F(SessionHoldTest, HoldingF4RecolorsAndMakesTheDocumentUnsaved) {
+    type("hello world");
+    saveAs("notes");
+    pressF4On(0, 5);
+    press(KeyType::Escape);
+    press(KeyType::Save);
+    ASSERT_FALSE(session.hasUnsavedChanges());
+    pressF4On(0, 5);
+    typeHeld(HeldKey::Highlight, "b");
+    EXPECT_TRUE(session.hasUnsavedChanges());
+    press(KeyType::Save);
+    EXPECT_EQ(storedHighlights("notes"), (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, bnote::kBlue}}));
+}
+
+TEST_F(SessionHoldTest, ANamedDocumentAutosavesAHeldColorChange) {
+    type("hello world");
+    saveAs("notes");
+    pressF4On(0, 5);
+    typeHeld(HeldKey::Highlight, "r");
+    now += 11;
+    session.tick();
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(storedHighlights("notes"), (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, bnote::kRed}}));
+}
+
+TEST_F(SessionHoldTest, ADocumentOpenInAnotherSessionRefusesTheHeldColorKeys) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}, {{0, 0, 0, 3, 3}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    other.setHoldReporting(true);
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    ASSERT_TRUE(other.readOnly());
+
+    other.handle({KeyType::ShiftRight, U'\0'});
+    other.handle({KeyType::Char, U'r', HeldKey::Highlight});
+    EXPECT_EQ(other.message(), kReadOnlyMessage);
+    EXPECT_EQ(other.editor().highlights().all(), (Marked{mark(0, 0, 0, 3, bnote::kYellow)}));
+}
+
+TEST_F(SessionHoldTest, APlainTextFileTypesTheLetterBecauseItCannotHoldHighlights) {
+    store.files["C:\\work\\plain.txt"] = "hello";
+    ASSERT_TRUE(session.openDocument("C:\\work\\plain.txt"));
+    press(KeyType::End);
+    typeHeld(HeldKey::Highlight, "r");
+    EXPECT_EQ(editorText(), "hellor");
+}
+
+// ---- holding F3 ----
+
+TEST_F(SessionHoldTest, F3JumpsButDoesNotStartAChord) {
+    loadFourLines({kRed, kGreen});
+    next();
+    EXPECT_EQ(selected(), "aa");
+    EXPECT_FALSE(inJumpChord());
+}
+
+TEST_F(SessionHoldTest, HoldingF3AndPressingAChannelKeyJumpsToThatColorOnly) {
+    loadFourLines({kGreen, kRed, kGreen, kRed});
+    next();
+    ASSERT_EQ(selected(), "aa");
+    typeHeld(HeldKey::Jump, "r");
+    EXPECT_EQ(selected(), "bb");
+    EXPECT_EQ(session.message(), "Highlight 1 of 2 (red)");
+    EXPECT_EQ(editorText(), "xaa\nxbb\nxcc\nxdd");  // the key was not typed
+}
+
+TEST_F(SessionHoldTest, TheHeldFilterColorIsMixedAndExact) {
+    loadFourLines({kRed, kYellow, kGreen});
+    next();
+    typeHeld(HeldKey::Jump, "r");
+    typeHeld(HeldKey::Jump, "g");
+    EXPECT_EQ(selected(), "bb");
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (yellow)");
+}
+
+TEST_F(SessionHoldTest, HeldKeyAGoesBackToAllColors) {
+    loadFourLines({kRed, kGreen});
+    next();
+    typeHeld(HeldKey::Jump, "g");
+    ASSERT_EQ(selected(), "bb");
+    typeHeld(HeldKey::Jump, "a");
+    EXPECT_EQ(selected(), "aa");  // looked for again from where F3 was pressed
+    EXPECT_EQ(session.message(), "Highlight 1 of 2");
+}
+
+TEST_F(SessionHoldTest, EachHeldKeyJumpsFromWhereF3WasPressedNotFromTheLastLanding) {
+    loadFourLines({kRed, kGreen, kBlue});
+    next();
+    ASSERT_EQ(selected(), "aa");
+    typeHeld(HeldKey::Jump, "r");
+    EXPECT_EQ(selected(), "aa");
+    EXPECT_EQ(session.message(), "Highlight 1 of 1 (red)");
+}
+
+TEST_F(SessionHoldTest, NoMatchIsReportedAndAnotherHeldKeyCanChangeTheFilter) {
+    loadFourLines({kRed, kGreen});
+    next();
+    typeHeld(HeldKey::Jump, "b");
+    EXPECT_EQ(session.message(), "No blue highlights.");
+    typeHeld(HeldKey::Jump, "b");  // blue off again: black
+    typeHeld(HeldKey::Jump, "g");  // green
+    EXPECT_EQ(selected(), "bb");
+}
+
+TEST_F(SessionHoldTest, TheFilterIsRememberedWhenF3IsPressedAgain) {
+    loadFourLines({kGreen, kRed, kGreen, kRed});
+    next();
+    typeHeld(HeldKey::Jump, "r");
+    ASSERT_EQ(selected(), "bb");
+    next();
+    EXPECT_EQ(selected(), "dd");
+    EXPECT_EQ(session.message(), "Highlight 2 of 2 (red)");
+}
+
+TEST_F(SessionHoldTest, HoldingF3WithNoHighlightsTypesTheLetter) {
+    type("hello");
+    next();
+    ASSERT_EQ(session.message(), "No highlights.");
+    typeHeld(HeldKey::Jump, "r");
+    EXPECT_EQ(editorText(), "hellor");
+}
+
+TEST_F(SessionHoldTest, OtherKeysPressedWhileF3IsHeldDoWhatTheyAlwaysDo) {
+    loadFourLines({kRed, kGreen});
+    next();
+    typeHeld(HeldKey::Jump, "x");
+    EXPECT_EQ(editorText(), "xx\nxbb\nxcc\nxdd");  // typed over the selected highlight
+}
+
+TEST_F(SessionHoldTest, HoldingF3WorksInAReadOnlySession) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}, {{0, 1, 0, 3, 1}, {0, 3, 0, 5, 2}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    other.setHoldReporting(true);
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    ASSERT_TRUE(other.readOnly());
+    other.handle({KeyType::JumpNext, U'\0'});
+    other.handle({KeyType::Char, U'g', HeldKey::Jump});
+    EXPECT_EQ(other.editor().selectedText(), "lo");
+}
+
+// ---- the shortcut bar when holds are reported ----
+
+TEST_F(SessionHoldTest, TheBarSaysWhatHoldingF4DoesWhenTextIsSelected) {
+    type("hello world");
+    EXPECT_FALSE(has(session.shortcuts(), {"Hold F4 + r/g/b", "Color"}));
+    select(0, 5);
+    EXPECT_TRUE(has(session.shortcuts(), {"F4", "Highlight"}));
+    EXPECT_TRUE(has(session.shortcuts(), {"Hold F4 + r/g/b", "Color"}));
+    EXPECT_TRUE(has(session.shortcuts(), {"Hold F4 + Backspace", "Remove"}));
+}
+
+TEST_F(SessionHoldTest, TheBarSaysWhatHoldingF3DoesWhenThereAreHighlights) {
+    type("hello");
+    EXPECT_FALSE(has(session.shortcuts(), {"Hold F3 + r/g/b/a", "Filter color"}));
+    session.editor().setHighlights({mark(0, 1, 0, 3)});
+    EXPECT_TRUE(has(session.shortcuts(), {"F3", "Next highlight"}));
+    EXPECT_TRUE(has(session.shortcuts(), {"Hold F3 + r/g/b/a", "Filter color"}));
+}
+
+TEST_F(SessionHoldTest, TheBarDoesNotOfferHoldF4WhereHighlightingIsRefused) {
+    store.files["C:\\work\\plain.txt"] = "hello";
+    ASSERT_TRUE(session.openDocument("C:\\work\\plain.txt"));
+    select(0, 2);
+    EXPECT_FALSE(has(session.shortcuts(), {"Hold F4 + r/g/b", "Color"}));
 }
 
 // ---- documents saved by earlier versions ----
