@@ -61,6 +61,7 @@ add_library(bnote_core STATIC
     src/storage/document_name.cpp
     src/storage/open_targets.cpp
     src/storage/recent_files.cpp
+    src/terminal/console_keys.cpp
     src/text/utf8.cpp
 )
 target_include_directories(bnote_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -108,6 +109,7 @@ if(BNOTE_BUILD_TESTS)
         tests/storage/document_store_test.cpp
         tests/storage/open_targets_test.cpp
         tests/storage/recent_files_test.cpp
+        tests/terminal/console_keys_test.cpp
         tests/text/utf8_test.cpp
     )
     target_link_libraries(bnote_tests PRIVATE bnote_core GTest::gtest_main)

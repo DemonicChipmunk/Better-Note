@@ -2,11 +2,10 @@
 
 #include <windows.h>
 
-#include <conio.h>
 #include <cstdio>
 #include <deque>
 
-#include "bnote/text/utf8.h"
+#include "bnote/terminal/console_keys.h"
 
 namespace bnote {
 
@@ -14,41 +13,6 @@ namespace {
 
 constexpr const char* kEnterAlternateScreen = "\x1b[?1049h";
 constexpr const char* kLeaveAlternateScreen = "\x1b[?1049l\x1b[?25h";
-
-// Maps the second byte of a Windows extended key code to the ANSI sequence used on other
-// platforms. Modified cursor keys use the xterm form "ESC [ 1 ; <mod> <letter>", where
-// mod is 2 for Shift, 5 for Ctrl and 6 for Ctrl+Shift. Returns an empty string for keys
-// the editor does not use.
-std::string extendedKeySequence(wint_t code, bool shift, bool ctrl) {
-    char letter = 0;
-    switch (code) {
-    case 'H': letter = 'A'; break; // up
-    case 'P': letter = 'B'; break; // down
-    case 'M': letter = 'C'; break; // right
-    case 'K': letter = 'D'; break; // left
-    case 'G': letter = 'H'; break; // home
-    case 'O': letter = 'F'; break; // end
-    case 0x73: letter = 'D'; ctrl = true; break; // Ctrl+Left
-    case 0x74: letter = 'C'; ctrl = true; break; // Ctrl+Right
-    case 0x3C: return "\x1b[12~";                // F2
-    case 0x86: return "\x1b[24~";                // F12
-    default:   return std::string();
-    }
-    const int modifier = (shift ? 1 : 0) + (ctrl ? 4 : 0) + 1; // xterm: 1 + bits (shift 1, ctrl 4)
-    if (modifier == 1) {
-        return std::string("\x1b[") + letter;
-    }
-    return "\x1b[1;" + std::to_string(modifier) + letter;
-}
-
-// Windows does not say whether Shift or Ctrl was held with a key, so ask the keyboard state.
-bool shiftHeld() {
-    return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-}
-
-bool ctrlHeld() {
-    return (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-}
 
 // The close handler set through Terminal::setCloseHandler. Windows calls the console
 // control handler on its own thread, so this is set before the handler is registered.
@@ -67,21 +31,48 @@ BOOL WINAPI consoleControl(DWORD type) {
     }
 }
 
-bool isHighSurrogate(wint_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; }
-bool isLowSurrogate(wint_t unit) { return unit >= 0xDC00 && unit <= 0xDFFF; }
-
 } // namespace
 
 struct Terminal::Impl {
-    std::deque<char> pending; // UTF-8 bytes waiting to be returned by readByte()
+    std::deque<char> pending; // bytes waiting to be returned by readByte()
+    ConsoleKeyTranslator translator;
     HANDLE output = nullptr;
     DWORD originalOutputMode = 0;
     bool outputModeSaved = false;
-    HANDLE input = nullptr;
+    HANDLE input = nullptr;   // CONIN$, opened here; null when there is no console to read
     DWORD originalInputMode = 0;
-    bool inputModeSaved = false;
     UINT originalOutputCodePage = 0;
+
+    // Moves every key record waiting in the console into `pending` without blocking.
+    // Returns false if the console input cannot be read.
+    bool pump();
 };
+
+bool Terminal::Impl::pump() {
+    constexpr DWORD kBatch = 32;
+    INPUT_RECORD records[kBatch];
+    while (true) {
+        DWORD waiting = 0;
+        if (!GetNumberOfConsoleInputEvents(input, &waiting)) return false;
+        if (waiting == 0) return true;
+        DWORD got = 0;
+        if (!ReadConsoleInputW(input, records, kBatch, &got)) return false;
+        for (DWORD i = 0; i < got; ++i) {
+            if (records[i].EventType != KEY_EVENT) continue;  // mouse, focus and resize records
+            const KEY_EVENT_RECORD& event = records[i].Event.KeyEvent;
+            const DWORD state = event.dwControlKeyState;
+            ConsoleKey key;
+            key.down = event.bKeyDown != FALSE;
+            key.virtualKey = event.wVirtualKeyCode;
+            key.unit = event.uChar.UnicodeChar;
+            key.shift = (state & SHIFT_PRESSED) != 0;
+            key.ctrl = (state & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
+            key.alt = (state & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
+            key.repeat = event.wRepeatCount;
+            for (char byte : translator.feed(key)) pending.push_back(byte);
+        }
+    }
+}
 
 Terminal::Terminal() : impl_(std::make_unique<Impl>()) {
     // Let the console interpret ANSI escape sequences (cursor movement, clearing, colours).
@@ -93,15 +84,20 @@ Terminal::Terminal() : impl_(std::make_unique<Impl>()) {
         impl_->outputModeSaved = true;
         SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
-    // Without processed input, Ctrl+C arrives as a key (0x03) instead of stopping the
-    // program, so the editor can copy the selection or ask before exiting.
-    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    // Keys are read as console key records, which say exactly which modifiers were held. CONIN$ is
+    // the console keyboard even when standard input is redirected. Without processed input, Ctrl+C
+    // arrives as a key (0x03) instead of stopping the program, so the editor can copy the selection
+    // or ask before exiting. Without virtual terminal input the console sends key records, not
+    // escape sequences.
+    HANDLE input = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, 0, nullptr);
     DWORD inputMode = 0;
     if (input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &inputMode)) {
         impl_->input = input;
         impl_->originalInputMode = inputMode;
-        impl_->inputModeSaved = true;
-        SetConsoleMode(input, inputMode & ~ENABLE_PROCESSED_INPUT);
+        SetConsoleMode(input, inputMode & ~(ENABLE_PROCESSED_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT));
+    } else if (input != INVALID_HANDLE_VALUE) {
+        CloseHandle(input);
     }
     // Output is UTF-8, so the console must decode it as such.
     impl_->originalOutputCodePage = GetConsoleOutputCP();
@@ -117,8 +113,9 @@ Terminal::~Terminal() {
     if (impl_->outputModeSaved) {
         SetConsoleMode(impl_->output, impl_->originalOutputMode);
     }
-    if (impl_->inputModeSaved) {
+    if (impl_->input != nullptr) {
         SetConsoleMode(impl_->input, impl_->originalInputMode);
+        CloseHandle(impl_->input);
     }
 }
 
@@ -165,51 +162,22 @@ bool Terminal::copyToClipboard(const std::string& text) {
 
 std::optional<char> Terminal::readByte() {
     auto& pending = impl_->pending;
-    while (true) {
-        if (!pending.empty()) {
-            const char c = pending.front();
-            pending.pop_front();
-            return c;
-        }
-
-        // _getwch does not echo, does not wait for Enter, and returns UTF-16 code units.
-        const wint_t key = _getwch();
-        if (key == 0 || key == 0xE0) {
-            // Extended key: the next unit identifies it. Unsupported keys are skipped.
-            const wint_t extended = _getwch();
-            for (char byte : extendedKeySequence(extended, shiftHeld(), ctrlHeld())) {
-                pending.push_back(byte);
-            }
-            continue;
-        }
-
-        if (key == '\t' && shiftHeld()) {
-            // Shift+Tab arrives as a plain tab, so it is told apart by the Shift state.
-            for (const char* p = "\x1b[Z"; *p != '\0'; ++p) {
-                pending.push_back(*p);
-            }
-            continue;
-        }
-
-        char32_t codePoint = key;
-        if (isHighSurrogate(key)) {
-            // A character outside the Basic Multilingual Plane arrives as two units.
-            const wint_t low = _getwch();
-            codePoint = isLowSurrogate(low)
-                ? 0x10000 + ((key - 0xD800) << 10) + (low - 0xDC00)
-                : 0xFFFD;
-        } else if (isLowSurrogate(key)) {
-            codePoint = 0xFFFD; // lone low surrogate: nothing sensible to show
-        }
-
-        for (char byte : encodeUtf8(codePoint)) {
-            pending.push_back(byte);
+    while (pending.empty()) {
+        // Wait for the console to have input, then turn what arrived into bytes. Records that are
+        // not keys the editor uses produce none, so this may go round again.
+        if (impl_->input == nullptr || WaitForSingleObject(impl_->input, INFINITE) != WAIT_OBJECT_0 ||
+            !impl_->pump()) {
+            return std::nullopt;  // the console input is gone
         }
     }
+    const char c = pending.front();
+    pending.pop_front();
+    return c;
 }
 
 bool Terminal::keyAvailable() const {
-    return !impl_->pending.empty() || _kbhit() != 0;
+    if (!impl_->pending.empty()) return true;
+    return impl_->input != nullptr && impl_->pump() && !impl_->pending.empty();
 }
 
 std::string Terminal::currentDirectory() const {

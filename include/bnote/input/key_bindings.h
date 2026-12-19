@@ -13,7 +13,10 @@
 // shortcut. To add one:
 //   1. add a KeyType to key_event.h (skip if it already exists),
 //   2. add one row to each table below that the key can arrive in, and
-//   3. handle the KeyType in the editor.
+//   3. handle the KeyType in the editor, and
+//   4. for a key that is not a character, make sure Windows can produce it: the console reports
+//      key records, which terminal/console_keys.cpp turns into these sequences. The console key
+//      tests fail until it does.
 // Each sequence must appear in exactly one row of its table; the tests check this.
 namespace bnote::bindings {
 
