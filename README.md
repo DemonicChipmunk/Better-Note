@@ -31,7 +31,7 @@ irm https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
 | Ctrl+R         | Open version history: Tab moves between the version list and the text, Up/Down select a version or scroll the text, `r` reverts, `t` switches between the changes and the whole version, Esc closes |
 | Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |
-| F4             | Highlight the selected text, or remove its highlight if all of it is already highlighted |
+| F4             | Highlight the selected text (yellow), then choose its color with `r`, `g` and `b`; F4 again removes the highlight |
 | Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 
@@ -52,11 +52,30 @@ characters take two terminal columns. Glyph support depends on the console font.
 
 Select text with Shift+Arrows and press F4 to highlight it. Highlights stay on their
 text as you edit, and they are saved with the document, so they are there when you open
-it again. Pressing F4 on a selection that is already highlighted removes the highlight.
+it again.
+
+### Colors
+
+A new highlight is yellow. Right after F4, the keys `r`, `g` and `b` change the color of
+the selected highlighted text: each one turns that channel (red, green or blue) on or off,
+starting from black, so all eight mixes are possible:
+
+| Keys after F4 | Color   |     | Keys after F4 | Color   |
+|---------------|---------|-----|---------------|---------|
+| `r`           | red     |     | `r` `b`       | magenta |
+| `g`           | green   |     | `g` `b`       | cyan    |
+| `b`           | blue    |     | `r` `g` `b`   | white   |
+| `r` `g`       | yellow  |     | `r` `r`       | black   |
+
+The color changes as you press each key. Any other key ends the choice and does what it
+normally does, and pressing F4 again while choosing removes the highlights in the
+selection. F4 on a selection that is already highlighted starts choosing without changing
+anything. Recoloring part of a highlight splits it; text that was not highlighted is
+highlighted in yellow first.
 
 A selection, a highlight, and a selection over a highlight each look different: the
-selection is reverse video, the highlight is black on yellow, and selected highlighted
-text is black on cyan.
+selection is reverse video, a highlight is its color as the background, and selected
+highlighted text keeps the highlight's colors and adds reverse video and an underline.
 
 Highlights belong to bnote documents. A plain text file opened with `--open`, or a plain-text
 copy saved with F12, has nowhere to keep them. Version history does not include highlights:

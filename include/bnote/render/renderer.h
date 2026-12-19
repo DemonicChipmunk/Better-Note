@@ -15,11 +15,12 @@ namespace bnote {
 // Builds the terminal escape sequences that draw the part of the layout the viewport shows,
 // and place the cursor. The viewport must already contain the cursor. Text inside
 // `selection` is drawn in reverse video. Text inside `highlights` (sorted and not
-// overlapping, as Highlights keeps them) gets a coloured background; text that is both
-// selected and highlighted gets a third look, so all three can be told apart.
+// overlapping, as Highlights keeps them) gets a background in its color; text that is both
+// selected and highlighted is drawn in the highlight's colors, reversed and underlined, so
+// all three looks can be told apart.
 std::string renderFrame(const Layout& layout, const Viewport& viewport,
                         const std::optional<BufferRange>& selection = std::nullopt,
-                        const std::vector<BufferRange>& highlights = {});
+                        const std::vector<Highlight>& highlights = {});
 
 // Draws the whole screen for a session: the editor (or the version history) in the top
 // screen.rows - 2 rows, then the status row (file name, then the prompt or message), then

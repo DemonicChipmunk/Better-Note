@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -143,7 +144,11 @@ private:
     bool dirty() const;
     // True when highlights can be saved with this document (not when it is a plain text file).
     bool keepsHighlights() const;
-    void toggleHighlight();  // F4
+    // F4: highlights the selection and starts the color chord.
+    void startColorChord();
+    // The color chord's next key. Returns false, doing nothing, if `event` is not part of it.
+    bool continueColorChord(const KeyEvent& event);
+    std::string colorChordMessage() const;
 
     // Saves to the chosen target. Returns false (and sets the message) on failure.
     bool save();
@@ -170,11 +175,19 @@ private:
     std::string message_;
     std::size_t selection_ = 0;
 
+    // A chord is a key that makes the next few keys mean something else for as long as they
+    // keep coming; any other key ends it and is handled as usual.
+    //   Color: after F4, r / g / b mix the color of the highlight, and F4 removes it.
+    enum class Chord { None, Color };
+    Chord chord_ = Chord::None;
+    // The color the chord has mixed so far; none until the first key.
+    std::optional<HighlightColor> chordColor_;
+
     std::string internalPath_;  // empty until a name is chosen
     std::string externalPath_;  // empty until a file is chosen
     std::string pendingOverwrite_;  // existing external path awaiting a second confirm
     std::string savedText_;     // text as of the last successful save
-    std::vector<BufferRange> savedHighlights_;  // highlights as of the last successful save
+    std::vector<Highlight> savedHighlights_;  // highlights as of the last successful save
     std::string recoveryPath_;  // empty when no recovery file is set
     std::vector<RecoveryItem> recovery_;  // pending items, the one offered first
     std::vector<OpenChoice> choices_;     // files offered by the open picker

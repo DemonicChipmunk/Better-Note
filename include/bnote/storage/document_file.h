@@ -14,15 +14,17 @@ struct StoredVersion {
 
 // A highlighted stretch of the current text: from (startRow, startCol) up to, not including,
 // (endRow, endCol). Rows and columns count from 0; columns count characters, not bytes.
+// `color` is 0 to 7: the red, green and blue channels as bits 1, 2 and 4.
 struct StoredHighlight {
     std::int64_t startRow;
     std::int64_t startCol;
     std::int64_t endRow;
     std::int64_t endCol;
+    std::int64_t color;
 
     bool operator==(const StoredHighlight& other) const {
         return startRow == other.startRow && startCol == other.startCol &&
-               endRow == other.endRow && endCol == other.endCol;
+               endRow == other.endRow && endCol == other.endCol && color == other.color;
     }
 };
 

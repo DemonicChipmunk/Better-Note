@@ -5,6 +5,8 @@
 #include <limits>
 #include <utility>
 
+#include "bnote/editor/highlight_color.h"
+
 namespace bnote {
 
 namespace {
@@ -63,30 +65,31 @@ private:
     std::size_t pos_ = 0;
 };
 
-// One highlight per line: "startRow startCol endRow endCol".
+// One highlight per line: "startRow startCol endRow endCol color".
 std::string serializeHighlights(const std::vector<StoredHighlight>& highlights) {
     std::string out = "HIGHLIGHTS " + std::to_string(highlights.size()) + "\n";
     for (const StoredHighlight& h : highlights) {
         out += std::to_string(h.startRow) + " " + std::to_string(h.startCol) + " " +
-               std::to_string(h.endRow) + " " + std::to_string(h.endCol) + "\n";
+               std::to_string(h.endRow) + " " + std::to_string(h.endCol) + " " + std::to_string(h.color) + "\n";
     }
     return out;
 }
 
-// Reads the block written by serializeHighlights. Positions must be non-negative and each
-// highlight must cover at least one character.
+// Reads the block written by serializeHighlights. Positions must be non-negative, each
+// highlight must cover at least one character, and the color must be one of the eight.
 bool parseHighlights(Reader& r, std::vector<StoredHighlight>& out) {
     std::int64_t count = 0;
     if (!r.literal("HIGHLIGHTS ") || !r.integer('\n', count) || count < 0) return false;
     for (std::int64_t i = 0; i < count; ++i) {
         StoredHighlight h{};
         if (!r.integer(' ', h.startRow) || !r.integer(' ', h.startCol) ||
-            !r.integer(' ', h.endRow) || !r.integer('\n', h.endCol)) {
+            !r.integer(' ', h.endRow) || !r.integer(' ', h.endCol) || !r.integer('\n', h.color)) {
             return false;
         }
         const bool negative = h.startRow < 0 || h.startCol < 0 || h.endRow < 0 || h.endCol < 0;
         const bool coversText = h.startRow < h.endRow || (h.startRow == h.endRow && h.startCol < h.endCol);
-        if (negative || !coversText) return false;
+        const bool knownColor = h.color >= 0 && h.color <= kMaxHighlightColor;
+        if (negative || !coversText || !knownColor) return false;
         out.push_back(h);
     }
     return true;

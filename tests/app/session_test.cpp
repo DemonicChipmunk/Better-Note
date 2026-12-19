@@ -991,7 +991,8 @@ TEST_F(SessionTest, FindWorksInReadOnlySessions) {
 
 namespace {
 
-using bnote_test::Ranges;
+using bnote_test::Marked;
+using bnote_test::mark;
 using bnote_test::range;
 
 const char* const kReadOnlyMessage = "Read-only: this file is open in another session.";
@@ -1012,7 +1013,14 @@ protected:
         press(KeyType::Highlight);
         press(KeyType::Escape);
     }
-    const Ranges& highlights() const { return session.editor().highlights().ranges(); }
+    // Removes the highlights from characters [from, to) of the current line: F4, then F4 again.
+    void unhighlight(int from, int to) {
+        select(from, to);
+        press(KeyType::Highlight);
+        press(KeyType::Highlight);
+        press(KeyType::Escape);
+    }
+    const Marked& highlights() const { return session.editor().highlights().all(); }
     bool has(const std::vector<bnote::Shortcut>& list, const bnote::Shortcut& want) const {
         return std::find(list.begin(), list.end(), want) != list.end();
     }
@@ -1029,15 +1037,15 @@ protected:
 TEST_F(SessionHighlightTest, HighlightKeyHighlightsTheSelection) {
     type("hello world");
     highlight(0, 5);
-    EXPECT_EQ(highlights(), (Ranges{range(0, 0, 0, 5)}));
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5)}));
     EXPECT_EQ(session.mode(), SessionMode::Editing);
 }
 
-TEST_F(SessionHighlightTest, HighlightKeyOnAHighlightedSelectionRemovesIt) {
+TEST_F(SessionHighlightTest, HighlightingTwiceKeepsTheHighlight) {
     type("hello world");
     highlight(0, 5);
-    highlight(0, 5);
-    EXPECT_TRUE(highlights().empty());
+    highlight(0, 5);  // F4 on a highlighted selection only starts the color chord
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5)}));
 }
 
 TEST_F(SessionHighlightTest, WithNothingSelectedItSaysWhatToDo) {
@@ -1050,7 +1058,7 @@ TEST_F(SessionHighlightTest, WithNothingSelectedItSaysWhatToDo) {
 TEST_F(SessionHighlightTest, HighlightingAnUnnamedDocumentIsAllowed) {
     type("hello");
     highlight(1, 3);
-    EXPECT_EQ(highlights(), (Ranges{range(0, 1, 0, 3)}));
+    EXPECT_EQ(highlights(), (Marked{mark(0, 1, 0, 3)}));
 }
 
 TEST_F(SessionHighlightTest, HighlightingMakesTheDocumentUnsaved) {
@@ -1066,7 +1074,7 @@ TEST_F(SessionHighlightTest, RemovingTheHighlightAgainRestoresTheSavedState) {
     type("hello");
     saveAs("notes");
     highlight(0, 2);
-    highlight(0, 2);
+    unhighlight(0, 2);
     EXPECT_FALSE(session.hasUnsavedChanges());
 }
 
@@ -1111,7 +1119,7 @@ TEST_F(SessionHighlightTest, ANamedDocumentAutosavesAHighlightChange) {
     EXPECT_EQ(store.writes, writes + 1);
     EXPECT_FALSE(session.hasUnsavedChanges());
     EXPECT_EQ(storedHighlights("notes"),
-              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 2}}));
+              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 2, 3}}));
 }
 
 TEST_F(SessionHighlightTest, SavingOnlyAHighlightChangeAddsNoVersion) {
@@ -1129,14 +1137,14 @@ TEST_F(SessionHighlightTest, SavingWritesTheHighlightsIntoTheDocument) {
     highlight(6, 11);
     saveAs("notes");
     EXPECT_EQ(storedHighlights("notes"),
-              (std::vector<bnote::StoredHighlight>{{0, 6, 0, 11}}));
+              (std::vector<bnote::StoredHighlight>{{0, 6, 0, 11, 3}}));
 }
 
 TEST_F(SessionHighlightTest, SavingAfterRemovingEveryHighlightWritesNone) {
     type("hello");
     highlight(0, 2);
     saveAs("notes");
-    highlight(0, 2);
+    unhighlight(0, 2);
     press(KeyType::Save);
     EXPECT_TRUE(storedHighlights("notes").empty());
     EXPECT_EQ(store.files[pathFor("notes")].find("HIGHLIGHTS"), std::string::npos);
@@ -1149,7 +1157,7 @@ TEST_F(SessionHighlightTest, ReopeningADocumentRestoresItsHighlights) {
 
     Session other{store, [this] { return now; }, kDefaultDir};
     other.openDocument(pathFor("notes"));
-    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(0, 6, 0, 11)}));
+    EXPECT_EQ(other.editor().highlights().all(), (Marked{mark(0, 6, 0, 11)}));
     EXPECT_FALSE(other.hasUnsavedChanges());
     EXPECT_EQ(other.editor().text(), "hello world");
 }
@@ -1165,7 +1173,7 @@ TEST_F(SessionHighlightTest, HighlightsThatFollowedEditsAreSavedWhereTheTextMove
     Session other{store, [this] { return now; }, kDefaultDir};
     other.openDocument(pathFor("notes"));
     EXPECT_EQ(other.editor().text(), "ab\nhello world");
-    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(1, 6, 1, 11)}));
+    EXPECT_EQ(other.editor().highlights().all(), (Marked{mark(1, 6, 1, 11)}));
 }
 
 TEST_F(SessionHighlightTest, HighlightsOnSeveralLinesRoundTrip) {
@@ -1185,13 +1193,13 @@ TEST_F(SessionHighlightTest, HighlightsOnSeveralLinesRoundTrip) {
 
     Session other{store, [this] { return now; }, kDefaultDir};
     other.openDocument(pathFor("notes"));
-    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(0, 0, 2, 1)}));
+    EXPECT_EQ(other.editor().highlights().all(), (Marked{mark(0, 0, 2, 1)}));
 }
 
 TEST_F(SessionHighlightTest, OpeningADocumentCutsStoredHighlightsToFitItsText) {
-    store.files[pathFor("notes")] = bnote::serializeDocument({"hi", {}, {{0, 0, 5, 9}, {7, 0, 8, 1}}});
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hi", {}, {{0, 0, 5, 9, 3}, {7, 0, 8, 1, 3}}});
     ASSERT_TRUE(session.openDocument(pathFor("notes")));
-    EXPECT_EQ(highlights(), (Ranges{range(0, 0, 0, 2)}));
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 2)}));
     EXPECT_FALSE(session.hasUnsavedChanges());
 }
 
@@ -1218,10 +1226,10 @@ TEST_F(SessionHighlightTest, RevertKeepsTheHighlightsCutToTheRestoredText) {
     press(KeyType::Down);
     press(KeyType::Char, U'r');
     EXPECT_EQ(editorText(), "hello");
-    EXPECT_EQ(highlights(), (Ranges{range(0, 3, 0, 5)}));
+    EXPECT_EQ(highlights(), (Marked{mark(0, 3, 0, 5)}));
     EXPECT_FALSE(session.hasUnsavedChanges());
     EXPECT_EQ(storedHighlights("notes"),
-              (std::vector<bnote::StoredHighlight>{{0, 3, 0, 5}}));
+              (std::vector<bnote::StoredHighlight>{{0, 3, 0, 5, 3}}));
 }
 
 TEST_F(SessionHighlightTest, RevertDropsAHighlightThatNoLongerHasAnyText) {
@@ -1256,7 +1264,7 @@ TEST_F(SessionHighlightTest, ClosingTheConsoleSavesAHighlightChange) {
     highlight(1, 4);
     session.saveOnClose();
     EXPECT_EQ(storedHighlights("notes"),
-              (std::vector<bnote::StoredHighlight>{{0, 1, 0, 4}}));
+              (std::vector<bnote::StoredHighlight>{{0, 1, 0, 4, 3}}));
 }
 
 TEST_F(SessionHighlightTest, QuittingWithOnlyAHighlightChangeWarnsFirst) {
@@ -1268,7 +1276,7 @@ TEST_F(SessionHighlightTest, QuittingWithOnlyAHighlightChangeWarnsFirst) {
     press(KeyType::Quit);
     EXPECT_TRUE(session.quitRequested());
     EXPECT_EQ(storedHighlights("notes"),
-              (std::vector<bnote::StoredHighlight>{{0, 1, 0, 4}}));
+              (std::vector<bnote::StoredHighlight>{{0, 1, 0, 4, 3}}));
 }
 
 TEST_F(SessionHighlightTest, ADocumentOpenInAnotherSessionRefusesToHighlight) {
@@ -1286,12 +1294,12 @@ TEST_F(SessionHighlightTest, ADocumentOpenInAnotherSessionRefusesToHighlight) {
 }
 
 TEST_F(SessionHighlightTest, ReadOnlyDocumentsStillShowTheirHighlights) {
-    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}, {{0, 1, 0, 3}}});
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}, {{0, 1, 0, 3, 3}}});
     ASSERT_TRUE(session.openDocument(pathFor("notes")));
     Session other{store, [this] { return now; }, kDefaultDir};
     ASSERT_TRUE(other.openDocument(pathFor("notes")));
     EXPECT_TRUE(other.readOnly());
-    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(0, 1, 0, 3)}));
+    EXPECT_EQ(other.editor().highlights().all(), (Marked{mark(0, 1, 0, 3)}));
 }
 
 TEST_F(SessionHighlightTest, APlainTextFileRefusesToHighlight) {
@@ -1332,9 +1340,9 @@ TEST_F(SessionHighlightTest, ACopyOfANamedDocumentLeavesItsHighlightsAlone) {
     type("out.txt");
     press(KeyType::Enter);
     EXPECT_EQ(store.files["C:\\work\\out.txt"], "hello");
-    EXPECT_EQ(highlights(), (Ranges{range(0, 0, 0, 3)}));
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 3)}));
     EXPECT_EQ(storedHighlights("notes"),
-              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 3}}));
+              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 3, 3}}));
 }
 
 TEST_F(SessionHighlightTest, HighlightingWorksWhileEditingAfterAFailedSave) {
@@ -1379,5 +1387,393 @@ TEST_F(SessionHighlightTest, EditingAroundHighlightsKeepsThemAttachedToTheirText
     press(KeyType::Home);
     for (int i = 0; i < 5; ++i) press(KeyType::Right);
     press(KeyType::Enter);  // "hello" / " world"
-    EXPECT_EQ(highlights(), (Ranges{range(1, 1, 1, 6)}));
+    EXPECT_EQ(highlights(), (Marked{mark(1, 1, 1, 6)}));
+}
+
+// ---- highlight colors: the F4 chord ----
+
+namespace {
+
+const char* const kChordMessage = "Color: r g b to mix, F4 again removes, other key done.";
+
+std::string chordMessage(const char* colorName) {
+    return std::string("Color: ") + colorName + " | r g b to mix, F4 again removes, other key done.";
+}
+
+class SessionColorChordTest : public SessionHighlightTest {
+protected:
+    // Selects characters [from, to) of the current line and presses F4, leaving the chord active.
+    void startChord(int from, int to) {
+        select(from, to);
+        press(KeyType::Highlight);
+    }
+    // Presses the keys of the color: one for each channel it has, or r twice for black.
+    void mix(bnote::HighlightColor color) {
+        if (color == bnote::kBlack) {
+            type("r");
+            type("r");
+            return;
+        }
+        if (color & bnote::kRedChannel) type("r");
+        if (color & bnote::kGreenChannel) type("g");
+        if (color & bnote::kBlueChannel) type("b");
+    }
+};
+
+}  // namespace
+
+TEST_F(SessionColorChordTest, F4OnAFreshSelectionHighlightsItInYellowAndStartsTheChord) {
+    type("hello world");
+    startChord(0, 5);
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow)}));
+    EXPECT_EQ(session.message(), kChordMessage);
+    EXPECT_EQ(session.editor().selectedText(), "hello");
+}
+
+TEST_F(SessionColorChordTest, F4OnAnAlreadyHighlightedSelectionOnlyStartsTheChord) {
+    type("hello world");
+    startChord(0, 5);
+    type("r");
+    press(KeyType::Escape);
+
+    startChord(0, 5);
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kRed)}));
+    EXPECT_EQ(session.message(), kChordMessage);
+}
+
+TEST_F(SessionColorChordTest, F4OnAPartlyHighlightedSelectionFillsTheGapsInYellowAndKeepsTheRest) {
+    type("hello world");
+    startChord(0, 5);
+    type("b");
+    press(KeyType::Escape);
+
+    startChord(0, 8);
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kBlue), mark(0, 5, 0, 8, bnote::kYellow)}));
+}
+
+TEST_F(SessionColorChordTest, EachKeyRecolorsTheSelectionAtOnce) {
+    type("hello world");
+    startChord(0, 5);
+    type("r");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kRed)}));
+    type("g");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow)}));
+    type("b");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kWhite)}));
+}
+
+TEST_F(SessionColorChordTest, TheChordColorStartsAtBlackSoTheFirstKeyGivesThatChannelAlone) {
+    type("hello world");
+    startChord(0, 5);
+    type("b");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kBlue)}));
+}
+
+TEST_F(SessionColorChordTest, PressingAChannelTwiceTurnsItOff) {
+    type("hello world");
+    startChord(0, 5);
+    type("r");
+    type("r");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kBlack)}));
+}
+
+TEST_F(SessionColorChordTest, EveryOneOfTheEightColorsCanBeReached) {
+    for (int color = 0; color <= bnote::kMaxHighlightColor; ++color) {
+        SCOPED_TRACE(color);
+        const auto c = static_cast<bnote::HighlightColor>(color);
+        session.editor().setText("hello world");
+        session.editor().setHighlights({});
+        startChord(0, 5);
+        mix(c);
+        EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, c)}));
+        press(KeyType::Escape);
+    }
+}
+
+TEST_F(SessionColorChordTest, TheChannelKeysAreNotTypedAsText) {
+    type("hello world");
+    startChord(0, 5);
+    mix(bnote::kWhite);
+    EXPECT_EQ(editorText(), "hello world");
+    EXPECT_EQ(session.editor().selectedText(), "hello");
+}
+
+TEST_F(SessionColorChordTest, TheStatusMessageNamesTheColorAfterEachKey) {
+    type("hello world");
+    startChord(0, 5);
+    type("r");
+    EXPECT_EQ(session.message(), chordMessage("red"));
+    type("g");
+    EXPECT_EQ(session.message(), chordMessage("yellow"));
+    type("g");
+    type("r");
+    EXPECT_EQ(session.message(), chordMessage("black"));
+}
+
+TEST_F(SessionColorChordTest, TheShortcutBarShowsTheChordKeysWhileItIsActive) {
+    type("hello world");
+    select(0, 5);
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    press(KeyType::Highlight);
+    EXPECT_TRUE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    EXPECT_TRUE(has(session.shortcuts(), {"F4", "Remove"}));
+    EXPECT_FALSE(has(session.shortcuts(), {"F4", "Highlight"}));
+}
+
+TEST_F(SessionColorChordTest, AnyOtherKeyEndsTheChordAndIsHandledNormally) {
+    type("hello world");
+    startChord(0, 5);
+    press(KeyType::End);  // moves, clearing the selection
+    EXPECT_FALSE(session.editor().hasSelection());
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    type("r");  // no longer a color key
+    EXPECT_EQ(editorText(), "hello worldr");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow)}));
+}
+
+TEST_F(SessionColorChordTest, EscapeEndsTheChordAndClearsTheSelection) {
+    type("hello world");
+    startChord(0, 5);
+    press(KeyType::Escape);
+    EXPECT_FALSE(session.editor().hasSelection());
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+}
+
+TEST_F(SessionColorChordTest, ATypedLetterThatIsNotAChannelEndsTheChordAndReplacesTheSelection) {
+    type("hello world");
+    startChord(0, 5);
+    type("x");
+    EXPECT_EQ(editorText(), "x world");
+    type("r");
+    EXPECT_EQ(editorText(), "xr world");
+}
+
+TEST_F(SessionColorChordTest, ChannelKeysTypeNormallyWithoutTheChord) {
+    type("rgb");
+    EXPECT_EQ(editorText(), "rgb");
+    EXPECT_TRUE(highlights().empty());
+}
+
+TEST_F(SessionColorChordTest, ChannelKeysTypeNormallyOnceTheChordHasEnded) {
+    type("hello");
+    startChord(0, 2);
+    press(KeyType::End);
+    type("rgb");
+    EXPECT_EQ(editorText(), "hellorgb");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 2, bnote::kYellow)}));
+}
+
+TEST_F(SessionColorChordTest, UppercaseChannelLettersAreNotChannelKeys) {
+    type("hello world");
+    startChord(0, 5);
+    type("R");
+    EXPECT_EQ(editorText(), "R world");
+}
+
+TEST_F(SessionColorChordTest, F4AgainRemovesTheHighlightsInTheSelectionAndEndsTheChord) {
+    type("hello world");
+    startChord(0, 5);
+    type("r");
+    press(KeyType::Highlight);
+    EXPECT_TRUE(highlights().empty());
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    EXPECT_EQ(session.editor().selectedText(), "hello");
+    type("g");  // the chord is over, so the selection is replaced
+    EXPECT_EQ(editorText(), "g world");
+}
+
+TEST_F(SessionColorChordTest, F4AgainRemovesOnlyTheSelectedPartOfAHighlight) {
+    type("hello world");
+    startChord(0, 11);
+    press(KeyType::Escape);
+    startChord(3, 6);
+    press(KeyType::Highlight);  // the chord is active: this removes
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 3), mark(0, 6, 0, 11)}));
+}
+
+TEST_F(SessionColorChordTest, AThirdF4HighlightsAgainAndStartsANewChord) {
+    type("hello world");
+    startChord(0, 5);
+    press(KeyType::Highlight);
+    ASSERT_TRUE(highlights().empty());
+    press(KeyType::Highlight);
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow)}));
+    EXPECT_EQ(session.message(), kChordMessage);
+    type("g");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kGreen)}));
+}
+
+TEST_F(SessionColorChordTest, ANewChordStartsFromBlackAgain) {
+    type("hello world");
+    startChord(0, 5);
+    type("r");
+    press(KeyType::Escape);
+    startChord(0, 5);
+    type("r");  // red again, not "red turned off"
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kRed)}));
+}
+
+TEST_F(SessionColorChordTest, RecoloringPartOfAHighlightSplitsIt) {
+    type("hello world");
+    startChord(0, 11);
+    press(KeyType::Escape);
+    startChord(3, 6);
+    type("b");
+    EXPECT_EQ(highlights(),
+              (Marked{mark(0, 0, 0, 3, bnote::kYellow), mark(0, 3, 0, 6, bnote::kBlue),
+                      mark(0, 6, 0, 11, bnote::kYellow)}));
+}
+
+TEST_F(SessionColorChordTest, FillingTheGapsBetweenHighlightsJoinsThemAndTheJoinedHighlightRecolorsInParts) {
+    type("hello world");
+    startChord(0, 3);
+    press(KeyType::Escape);
+    startChord(6, 9);
+    press(KeyType::Escape);
+    startChord(0, 11);  // the gaps are not highlighted, so this fills them in yellow
+    press(KeyType::Escape);
+    ASSERT_EQ(highlights(), (Marked{mark(0, 0, 0, 11, bnote::kYellow)}));
+    startChord(2, 7);
+    type("g");
+    EXPECT_EQ(highlights(),
+              (Marked{mark(0, 0, 0, 2, bnote::kYellow), mark(0, 2, 0, 7, bnote::kGreen),
+                      mark(0, 7, 0, 11, bnote::kYellow)}));
+}
+
+TEST_F(SessionColorChordTest, RecoloringMakesTheDocumentUnsavedAndSavingKeepsTheColor) {
+    type("hello world");
+    startChord(0, 5);
+    press(KeyType::Escape);
+    saveAs("notes");
+    ASSERT_FALSE(session.hasUnsavedChanges());
+
+    startChord(0, 5);
+    type("b");
+    EXPECT_TRUE(session.hasUnsavedChanges());
+    press(KeyType::Save);
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(storedHighlights("notes"), (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, 4}}));
+}
+
+TEST_F(SessionColorChordTest, ReturningToTheSavedColorIsNotAnUnsavedChange) {
+    type("hello world");
+    startChord(0, 5);
+    press(KeyType::Escape);
+    saveAs("notes");
+
+    startChord(0, 5);
+    type("b");
+    ASSERT_TRUE(session.hasUnsavedChanges());
+    type("b");  // blue off: black
+    type("r");
+    type("g");  // yellow again
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionColorChordTest, ANamedDocumentAutosavesAColorChange) {
+    type("hello");
+    saveAs("notes");
+    startChord(0, 2);
+    press(KeyType::Escape);
+    press(KeyType::Save);
+    const int writes = store.writes;
+    now = 2000;
+    startChord(0, 2);
+    type("g");
+    now = 2010;
+    session.tick();
+    EXPECT_EQ(store.writes, writes + 1);
+    EXPECT_EQ(storedHighlights("notes"), (std::vector<bnote::StoredHighlight>{{0, 0, 0, 2, 2}}));
+}
+
+TEST_F(SessionColorChordTest, ReopeningADocumentRestoresTheColors) {
+    type("hello world");
+    startChord(0, 5);
+    type("r");
+    press(KeyType::Escape);
+    startChord(6, 11);
+    type("g");
+    type("b");
+    press(KeyType::Escape);
+    saveAs("notes");
+
+    Session other{store, [this] { return now; }, kDefaultDir};
+    other.openDocument(pathFor("notes"));
+    EXPECT_EQ(other.editor().highlights().all(),
+              (Marked{mark(0, 0, 0, 5, bnote::kRed), mark(0, 6, 0, 11, bnote::kCyan)}));
+    EXPECT_FALSE(other.hasUnsavedChanges());
+}
+
+TEST_F(SessionColorChordTest, OpeningADocumentWithAnInvalidColorIsRefusedAsDamaged) {
+    store.files[pathFor("notes")] = "BNOTE 1\nCURRENT 2\nhiVERSIONS 0\nHIGHLIGHTS 1\n0 0 0 1 9\n";
+    EXPECT_FALSE(session.openDocument(pathFor("notes")));
+    EXPECT_NE(session.message().find("damaged"), std::string::npos);
+}
+
+TEST_F(SessionColorChordTest, ADocumentOpenInAnotherSessionRefusesTheChord) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}, {{0, 0, 0, 3, 3}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    ASSERT_TRUE(other.readOnly());
+
+    other.handle({KeyType::ShiftRight, U'\0'});
+    other.handle({KeyType::Highlight, U'\0'});
+    EXPECT_EQ(other.message(), kReadOnlyMessage);
+    other.handle({KeyType::Char, U'r'});
+    EXPECT_EQ(other.message(), kReadOnlyMessage);
+    EXPECT_EQ(other.editor().highlights().all(), (Marked{mark(0, 0, 0, 3, bnote::kYellow)}));
+}
+
+TEST_F(SessionColorChordTest, APlainTextFileRefusesTheChord) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    press(KeyType::ShiftRight);
+    press(KeyType::Highlight);
+    EXPECT_EQ(session.message(), kExternalMessage);
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+}
+
+TEST_F(SessionColorChordTest, F4WithNothingSelectedDoesNotStartTheChord) {
+    type("hello");
+    press(KeyType::Highlight);
+    EXPECT_EQ(session.message(), kNeedsSelectionMessage);
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    type("r");
+    EXPECT_EQ(editorText(), "hellor");
+}
+
+TEST_F(SessionColorChordTest, SavingEndsTheChord) {
+    type("hello");
+    saveAs("notes");
+    startChord(0, 2);
+    press(KeyType::Save);
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+    EXPECT_EQ(session.message(), "Saved");
+}
+
+TEST_F(SessionColorChordTest, TheChordDoesNotSurviveAWrapToggleOrAFind) {
+    type("hello world");
+    startChord(0, 5);
+    press(KeyType::ToggleWrap);
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+
+    startChord(0, 5);
+    press(KeyType::Find);
+    press(KeyType::Escape);
+    EXPECT_FALSE(has(session.shortcuts(), {"r/g/b", "Color"}));
+}
+
+TEST_F(SessionColorChordTest, TheChordColorKeysWorkOnASelectionThatSpansLines) {
+    type("one");
+    press(KeyType::Enter);
+    type("two");
+    press(KeyType::Home);
+    press(KeyType::Up);
+    press(KeyType::Right);
+    press(KeyType::ShiftDown);  // from (0,1) to (1,1)
+    press(KeyType::Highlight);
+    type("r");
+    type("b");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 1, 1, 1, bnote::kMagenta)}));
 }

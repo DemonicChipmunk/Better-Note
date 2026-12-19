@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include "bnote/editor/layout.h"
 #include "bnote/editor/text_buffer.h"
@@ -387,23 +388,45 @@ TEST_F(RendererSessionTest, PromptShowsKeyHintWhenItFits) {
 namespace {
 
 using bnote::BufferRange;
+using bnote::Highlight;
+using bnote_test::Marked;
 using bnote_test::Ranges;
+using bnote_test::mark;
 using bnote_test::range;
 
-constexpr const char* kHighlight = "\x1b[30;43m";          // a highlight: black on yellow
-constexpr const char* kSelected = "\x1b[7m";                // a selection: reverse video
-constexpr const char* kSelectedHighlight = "\x1b[30;46m";   // both: black on cyan
+// The looks, written out so these tests do not just repeat the renderer. A highlight is the
+// color as the background (40 + the color) with black text, or white text on black. A selected
+// highlight keeps those colors and adds reverse video and underline.
+constexpr const char* kHighlight = "\x1b[30;43m";               // the default: black on yellow
+constexpr const char* kSelected = "\x1b[7m";                     // a selection: reverse video
+constexpr const char* kSelectedHighlight = "\x1b[30;43;7;4m";    // both, in the default color
 constexpr const char* kReset = "\x1b[0m";
 
+// The look of a highlight, and of a selected one, for each color 0 to 7.
+constexpr const char* kHighlightByColor[8] = {"\x1b[97;40m", "\x1b[30;41m", "\x1b[30;42m", "\x1b[30;43m",
+                                              "\x1b[30;44m", "\x1b[30;45m", "\x1b[30;46m", "\x1b[30;47m"};
+constexpr const char* kSelectedHighlightByColor[8] = {
+    "\x1b[97;40;7;4m", "\x1b[30;41;7;4m", "\x1b[30;42;7;4m", "\x1b[30;43;7;4m",
+    "\x1b[30;44;7;4m", "\x1b[30;45;7;4m", "\x1b[30;46;7;4m", "\x1b[30;47;7;4m"};
+
 // Renders the buffer with the given selection and highlights, scrolled the way the editor does.
-std::string renderMarked(const TextBuffer& buffer, const std::optional<BufferRange>& selection,
-                         const Ranges& highlights, std::size_t height = 24,
-                         std::size_t width = 80, bool wrap = true) {
+std::string renderColored(const TextBuffer& buffer, const std::optional<BufferRange>& selection,
+                          const Marked& highlights, std::size_t height = 24,
+                          std::size_t width = 80, bool wrap = true) {
     const Layout layout(buffer, width, wrap);
     Viewport viewport(height, width);
     const CursorPosition cursor = layout.cursor();
     viewport.scrollTo(cursor.visualRow, wrap ? 0 : cursor.column);
     return bnote::renderFrame(layout, viewport, selection, highlights);
+}
+
+// The same with every highlight in the default color.
+std::string renderMarked(const TextBuffer& buffer, const std::optional<BufferRange>& selection,
+                         const Ranges& highlights, std::size_t height = 24,
+                         std::size_t width = 80, bool wrap = true) {
+    Marked colored;
+    for (const BufferRange& r : highlights) colored.push_back({r, bnote::kDefaultHighlightColor});
+    return renderColored(buffer, selection, colored, height, width, wrap);
 }
 
 std::string join(std::initializer_list<const char*> parts) {
@@ -582,4 +605,119 @@ TEST_F(RendererSessionTest, SelectedHighlightedTextIsDrawnWithTheOverlapStyle) {
     for (int i = 0; i < 3; ++i) press(bnote::KeyType::ShiftRight);
     press(bnote::KeyType::Highlight);  // the selection stays
     EXPECT_NE(draw().find(join({kSelectedHighlight, "hel", kReset, "lo"})), std::string::npos);
+}
+
+// ---- highlight colors ----
+
+TEST(RendererHighlightColorTest, EveryColorHasItsOwnBackground) {
+    for (int color = 0; color < 8; ++color) {
+        SCOPED_TRACE(color);
+        const std::string frame = renderColored(linesBuffer({"hello"}), std::nullopt,
+                                                {mark(0, 1, 0, 3, static_cast<bnote::HighlightColor>(color))});
+        EXPECT_NE(frame.find(join({"h", kHighlightByColor[color], "el", kReset, "lo"})), std::string::npos);
+    }
+}
+
+TEST(RendererHighlightColorTest, BlackIsDrawnWithWhiteText) {
+    const std::string frame = renderColored(linesBuffer({"hello"}), std::nullopt, {mark(0, 1, 0, 3, bnote::kBlack)});
+    EXPECT_NE(frame.find("h\x1b[97;40mel\x1b[0mlo"), std::string::npos);
+}
+
+TEST(RendererHighlightColorTest, EveryOtherColorIsDrawnWithBlackText) {
+    for (int color = 1; color < 8; ++color) {
+        SCOPED_TRACE(color);
+        const std::string frame = renderColored(linesBuffer({"a"}), std::nullopt,
+                                                {mark(0, 0, 0, 1, static_cast<bnote::HighlightColor>(color))});
+        EXPECT_NE(frame.find("\x1b[30;4"), std::string::npos);
+    }
+}
+
+TEST(RendererHighlightColorTest, TheEightLooksAreAllDifferent) {
+    std::vector<std::string> frames;
+    for (int color = 0; color < 8; ++color) {
+        frames.push_back(renderColored(linesBuffer({"a"}), std::nullopt,
+                                       {mark(0, 0, 0, 1, static_cast<bnote::HighlightColor>(color))}));
+    }
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        for (std::size_t j = i + 1; j < frames.size(); ++j) EXPECT_NE(frames[i], frames[j]) << i << " vs " << j;
+    }
+}
+
+TEST(RendererHighlightColorTest, NeighboursOfDifferentColorsSwitchStyleAtTheBoundary) {
+    const std::string frame = renderColored(linesBuffer({"abcdef"}), std::nullopt,
+                                            {mark(0, 1, 0, 3, bnote::kRed), mark(0, 3, 0, 5, bnote::kBlue)});
+    EXPECT_NE(frame.find(join({"a", kHighlightByColor[1], "bc", kReset, kHighlightByColor[4], "de", kReset, "f"})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightColorTest, SeparatedHighlightsEachKeepTheirOwnColor) {
+    const std::string frame = renderColored(linesBuffer({"abcdef"}), std::nullopt,
+                                            {mark(0, 0, 0, 1, bnote::kGreen), mark(0, 4, 0, 6, bnote::kMagenta)});
+    EXPECT_NE(frame.find(join({kHighlightByColor[2], "a", kReset, "bcd", kHighlightByColor[5], "ef", kReset})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightColorTest, ASelectedHighlightKeepsItsColorAndAddsReverseVideoAndUnderline) {
+    for (int color = 0; color < 8; ++color) {
+        SCOPED_TRACE(color);
+        const std::string frame = renderColored(linesBuffer({"hello"}), range(0, 0, 0, 5),
+                                                {mark(0, 1, 0, 3, static_cast<bnote::HighlightColor>(color))});
+        EXPECT_NE(frame.find(join({kSelected, "h", kReset, kSelectedHighlightByColor[color], "el", kReset,
+                                   kSelected, "lo", kReset})),
+                  std::string::npos);
+    }
+}
+
+TEST(RendererHighlightColorTest, ASelectedHighlightLooksDifferentFromBothPlainLooksForEveryColor) {
+    for (int color = 0; color < 8; ++color) {
+        SCOPED_TRACE(color);
+        const auto c = static_cast<bnote::HighlightColor>(color);
+        const std::string plainHighlight = renderColored(linesBuffer({"x"}), std::nullopt, {mark(0, 0, 0, 1, c)});
+        const std::string plainSelection = renderColored(linesBuffer({"x"}), range(0, 0, 0, 1), {});
+        const std::string both = renderColored(linesBuffer({"x"}), range(0, 0, 0, 1), {mark(0, 0, 0, 1, c)});
+        EXPECT_NE(both, plainHighlight);
+        EXPECT_NE(both, plainSelection);
+    }
+}
+
+TEST(RendererHighlightColorTest, TheSelectionOverTwoColorsSwitchesBetweenTheirSelectedLooks) {
+    const std::string frame = renderColored(linesBuffer({"abcd"}), range(0, 0, 0, 4),
+                                            {mark(0, 0, 0, 2, bnote::kRed), mark(0, 2, 0, 4, bnote::kGreen)});
+    EXPECT_NE(frame.find(join({kSelectedHighlightByColor[1], "ab", kReset, kSelectedHighlightByColor[2], "cd",
+                               kReset})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightColorTest, PartialOverlapKeepsEachHighlightsColorOutsideTheSelection) {
+    // "abcdef": a, b red; c, d green; e, f unhighlighted. The selection covers b, c and d.
+    const std::string frame = renderColored(linesBuffer({"abcdef"}), range(0, 1, 0, 4),
+                                            {mark(0, 0, 0, 2, bnote::kRed), mark(0, 2, 0, 4, bnote::kGreen)});
+    EXPECT_NE(frame.find(join({kHighlightByColor[1], "a", kReset, kSelectedHighlightByColor[1], "b", kReset,
+                               kSelectedHighlightByColor[2], "cd", kReset, "ef"})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightColorTest, ColorsContinueOnTheNextRowOfAWrappedLine) {
+    const std::string frame = renderColored(linesBuffer({"abcdefghij"}), std::nullopt,
+                                            {mark(0, 3, 0, 7, bnote::kCyan)}, 3, 5);
+    EXPECT_NE(frame.find(join({"abc", kHighlightByColor[6], "de", kReset, "\x1b[K\r\n", kHighlightByColor[6], "fg",
+                               kReset, "hij"})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightColorTest, ColorsOnDifferentLinesStayWithTheirLines) {
+    const std::string frame = renderColored(linesBuffer({"ab", "cd"}), std::nullopt,
+                                            {mark(0, 0, 0, 2, bnote::kRed), mark(1, 0, 1, 2, bnote::kBlue)});
+    EXPECT_NE(frame.find(join({kHighlightByColor[1], "ab", kReset, "\x1b[K\r\n", kHighlightByColor[4], "cd", kReset})),
+              std::string::npos);
+}
+
+TEST_F(RendererSessionTest, ARecoloredHighlightIsDrawnInItsColor) {
+    type("hello");
+    press(bnote::KeyType::Home);
+    for (int i = 0; i < 3; ++i) press(bnote::KeyType::ShiftRight);
+    press(bnote::KeyType::Highlight);
+    type("r");  // F4 then r: red
+    press(bnote::KeyType::Escape);
+    EXPECT_NE(draw().find(join({kHighlightByColor[1], "hel", kReset, "lo"})), std::string::npos);
 }

@@ -74,15 +74,20 @@ void Editor::handle(const KeyEvent& event) {
     updateView();
 }
 
-bool Editor::toggleHighlight() {
-    const std::optional<BufferRange> range = selectionRange();
-    if (!range) return false;
-    highlights_.toggle(*range);
-    return true;
+bool Editor::highlightSelection() {
+    return changeSelectionHighlights([this](const BufferRange& r) { highlights_.add(r, kDefaultHighlightColor); });
 }
 
-void Editor::setHighlights(std::vector<BufferRange> ranges) {
-    highlights_.set(std::move(ranges), buffer_.lines());
+bool Editor::recolorSelection(HighlightColor color) {
+    return changeSelectionHighlights([this, color](const BufferRange& r) { highlights_.recolor(r, color); });
+}
+
+bool Editor::removeHighlightsInSelection() {
+    return changeSelectionHighlights([this](const BufferRange& r) { highlights_.remove(r); });
+}
+
+void Editor::setHighlights(std::vector<Highlight> highlights) {
+    highlights_.set(std::move(highlights), buffer_.lines());
 }
 
 bool Editor::hasSelection() const {

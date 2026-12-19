@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
+#include <optional>
 #include <utility>
 
 #include "bnote/text/utf8.h"
@@ -11,24 +12,22 @@ namespace bnote {
 
 namespace {
 
-// Orderings for std::lower_bound and std::upper_bound over the stored ranges. The ranges are
-// sorted and do not overlap, so their ends are sorted too. Each is true for the ranges the
-// search skips, so the search stops at the first range it is false for.
-// Skips ranges that end before `position`, so the search finds the first that ends at or after it.
-bool endsBefore(const BufferRange& range, const BufferPosition& position) {
-    return range.end < position;
+using MaybeColor = std::optional<HighlightColor>;
+
+// Orderings for std::lower_bound and std::upper_bound over the stored highlights. They are
+// sorted and do not overlap, so their ends are sorted too. Each is true for the highlights the
+// search skips, so the search stops at the first highlight it is false for.
+// Skips highlights that end before `position`, so the search finds the first that ends at or after it.
+bool endsBefore(const Highlight& highlight, const BufferPosition& position) {
+    return highlight.range.end < position;
 }
-// Skips ranges that end at or before `position`: finds the first that ends after it.
-bool endsAtOrBefore(const BufferRange& range, const BufferPosition& position) {
-    return range.end <= position;
+// Skips highlights that end at or before `position`: finds the first that ends after it.
+bool endsAtOrBefore(const Highlight& highlight, const BufferPosition& position) {
+    return highlight.range.end <= position;
 }
-// Skips ranges that start before `position`: finds the first that starts at or after it.
-bool startsBefore(const BufferRange& range, const BufferPosition& position) {
-    return range.start < position;
-}
-// (upper_bound) Stops at the first range that starts after `position`.
-bool startsAfter(const BufferPosition& position, const BufferRange& range) {
-    return position < range.start;
+// (upper_bound) Stops at the first highlight that starts after `position`.
+bool startsAfter(const BufferPosition& position, const Highlight& highlight) {
+    return position < highlight.range.start;
 }
 
 // Where `position` (at or after `at`) is once text has been inserted at `at` and the text that
@@ -61,113 +60,128 @@ BufferPosition clampedTo(BufferPosition position, const std::vector<std::string>
     return {position.row, std::min(position.col, codePointCount(lines[position.row]))};
 }
 
-// Restores the Highlights rules within ranges[begin, end), which must already be in order and
-// start no earlier than the range before `begin`: drops empty ranges and joins ranges that
-// overlap or touch.
-void tidy(std::vector<BufferRange>& ranges, std::size_t begin, std::size_t end) {
+// Restores the Highlights rules within highlights[begin, end), which must already be in order and
+// start no earlier than the highlight before `begin`: drops empty highlights, joins neighbours
+// of the same color that overlap or touch, and where two of different colors overlap, lets the
+// earlier one keep the overlap.
+void tidy(std::vector<Highlight>& highlights, std::size_t begin, std::size_t end) {
     std::size_t write = begin;
     for (std::size_t read = begin; read < end; ++read) {
-        const BufferRange range = ranges[read];
-        if (range.empty()) continue;
-        if (write > 0 && range.start <= ranges[write - 1].end) {
-            ranges[write - 1].end = std::max(ranges[write - 1].end, range.end);
-        } else {
-            ranges[write++] = range;
+        Highlight highlight = highlights[read];
+        if (highlight.range.empty()) continue;
+        if (write > 0 && highlight.range.start <= highlights[write - 1].range.end) {
+            Highlight& previous = highlights[write - 1];
+            if (highlight.color == previous.color) {
+                previous.range.end = std::max(previous.range.end, highlight.range.end);
+                continue;
+            }
+            highlight.range.start = previous.range.end;
+            if (highlight.range.empty()) continue;  // it was inside the earlier one
         }
+        highlights[write++] = highlight;
     }
-    ranges.erase(ranges.begin() + static_cast<std::ptrdiff_t>(write),
-                 ranges.begin() + static_cast<std::ptrdiff_t>(end));
+    highlights.erase(highlights.begin() + static_cast<std::ptrdiff_t>(write),
+                     highlights.begin() + static_cast<std::ptrdiff_t>(end));
+}
+
+// The one way add, remove and recolor change the highlights. The text in `range` gets the
+// color `rule` picks for it: the rule is given the color the text has now (none if it is not
+// highlighted) and returns the color it should have (none for not highlighted). Text outside
+// `range` is left as it is. Highlights are split where `range` cuts them, and neighbours that
+// end up with the same color are joined.
+//
+// Only the highlights that overlap or touch `range` are looked at (a touching one may need to
+// join with what the rule produces), and they are replaced by the rebuilt pieces.
+template <typename Rule>
+void rewrite(std::vector<Highlight>& highlights, const BufferRange& range, Rule rule) {
+    if (range.empty()) return;
+    const auto first = std::lower_bound(highlights.begin(), highlights.end(), range.start, endsBefore);
+    const auto last = std::upper_bound(first, highlights.end(), range.end, startsAfter);
+
+    std::vector<Highlight> pieces;
+    const auto emit = [&pieces](const BufferRange& piece, const MaybeColor& color) {
+        if (!color || piece.empty()) return;
+        if (!pieces.empty() && pieces.back().range.end == piece.start && pieces.back().color == *color) {
+            pieces.back().range.end = piece.end;
+        } else {
+            pieces.push_back({piece, *color});
+        }
+    };
+
+    // Everything in `range` before `done` has been dealt with.
+    BufferPosition done = range.start;
+    for (auto it = first; it != last; ++it) {
+        const BufferRange& old = it->range;
+        emit({old.start, std::min(old.end, range.start)}, it->color);            // before `range`
+        emit({done, std::min(old.start, range.end)}, rule(std::nullopt));         // the gap in front of it
+        emit({std::max(old.start, range.start), std::min(old.end, range.end)},    // inside `range`
+             rule(it->color));
+        emit({std::max(old.start, range.end), old.end}, it->color);               // after `range`
+        done = std::max(done, std::min(old.end, range.end));
+    }
+    emit({done, range.end}, rule(std::nullopt));  // the gap after the last one
+
+    const auto at = highlights.erase(first, last);
+    highlights.insert(at, pieces.begin(), pieces.end());
 }
 
 } // namespace
 
-bool Highlights::covers(const BufferRange& range) const {
-    if (range.empty()) return false;
-    // Only one stored range can hold all of `range`: the first one that reaches its end.
-    const auto it = std::lower_bound(ranges_.begin(), ranges_.end(), range.end, endsBefore);
-    return it != ranges_.end() && it->start <= range.start;
-}
-
-void Highlights::add(const BufferRange& range) {
-    if (range.empty()) return;
-    // The stored ranges that overlap or touch `range` are [first, last); they all become one.
-    const auto first = std::lower_bound(ranges_.begin(), ranges_.end(), range.start, endsBefore);
-    const auto last = std::upper_bound(first, ranges_.end(), range.end, startsAfter);
-    BufferRange joined = range;
-    if (first != last) {
-        joined.start = std::min(joined.start, first->start);
-        joined.end = std::max(joined.end, std::prev(last)->end);
-    }
-    const auto at = ranges_.erase(first, last);
-    ranges_.insert(at, joined);
+void Highlights::add(const BufferRange& range, HighlightColor color) {
+    rewrite(highlights_, range, [color](const MaybeColor& now) { return now ? now : MaybeColor(color); });
 }
 
 void Highlights::remove(const BufferRange& range) {
-    if (range.empty()) return;
-    // The stored ranges that overlap `range` (touching does not count) are [first, last).
-    const auto first = std::lower_bound(ranges_.begin(), ranges_.end(), range.start, endsAtOrBefore);
-    const auto last = std::lower_bound(first, ranges_.end(), range.end, startsBefore);
-    if (first == last) return;
-
-    // Only the first and last of them can stick out of `range`; what sticks out stays highlighted.
-    std::vector<BufferRange> kept;
-    if (first->start < range.start) kept.push_back({first->start, range.start});
-    if (range.end < std::prev(last)->end) kept.push_back({range.end, std::prev(last)->end});
-
-    const auto at = ranges_.erase(first, last);
-    ranges_.insert(at, kept.begin(), kept.end());
+    rewrite(highlights_, range, [](const MaybeColor&) { return MaybeColor(); });
 }
 
-void Highlights::toggle(const BufferRange& range) {
-    if (covers(range)) {
-        remove(range);
-    } else {
-        add(range);
-    }
+void Highlights::recolor(const BufferRange& range, HighlightColor color) {
+    rewrite(highlights_, range, [color](const MaybeColor& now) { return now ? MaybeColor(color) : MaybeColor(); });
 }
 
-std::vector<BufferRange> Highlights::fitted(std::vector<BufferRange> ranges,
-                                            const std::vector<std::string>& lines) {
+std::vector<Highlight> Highlights::fitted(std::vector<Highlight> highlights,
+                                          const std::vector<std::string>& lines) {
     if (lines.empty()) return {};
-    for (BufferRange& range : ranges) {
-        range.start = clampedTo(range.start, lines);
-        range.end = clampedTo(range.end, lines);
+    for (Highlight& highlight : highlights) {
+        highlight.range.start = clampedTo(highlight.range.start, lines);
+        highlight.range.end = clampedTo(highlight.range.end, lines);
     }
-    std::sort(ranges.begin(), ranges.end(), [](const BufferRange& a, const BufferRange& b) {
-        return a.start < b.start;
+    // A stable sort, so of two that start together the one that came first is the earlier one.
+    std::stable_sort(highlights.begin(), highlights.end(), [](const Highlight& a, const Highlight& b) {
+        return a.range.start < b.range.start;
     });
-    tidy(ranges, 0, ranges.size());
-    return ranges;
+    tidy(highlights, 0, highlights.size());
+    return highlights;
 }
 
 void Highlights::onInsert(BufferPosition at, BufferPosition end) {
     if (!(at < end)) return;
     const bool addsLines = end.row != at.row;
-    // Ranges that end before `at` do not move, so start with the first one that reaches it.
-    auto it = std::lower_bound(ranges_.begin(), ranges_.end(), at, endsBefore);
-    for (; it != ranges_.end(); ++it) {
+    // Highlights that end before `at` do not move, so start with the first one that reaches it.
+    auto it = std::lower_bound(highlights_.begin(), highlights_.end(), at, endsBefore);
+    for (; it != highlights_.end(); ++it) {
         // Typing within a line does not move anything on later lines, so stop there.
-        if (!addsLines && it->start.row > at.row) break;
+        if (!addsLines && it->range.start.row > at.row) break;
         // A start at `at` moves (the new text is in front of the highlight); an end at `at`
         // stays (the new text is after it). Only something strictly inside grows.
-        if (at <= it->start) it->start = movedByInsert(it->start, at, end);
-        if (at < it->end) it->end = movedByInsert(it->end, at, end);
+        if (at <= it->range.start) it->range.start = movedByInsert(it->range.start, at, end);
+        if (at < it->range.end) it->range.end = movedByInsert(it->range.end, at, end);
     }
 }
 
 void Highlights::onErase(const BufferRange& erased) {
     if (erased.empty()) return;
     const bool removesLines = erased.end.row != erased.start.row;
-    auto it = std::lower_bound(ranges_.begin(), ranges_.end(), erased.start, endsAtOrBefore);
-    const std::size_t first = static_cast<std::size_t>(it - ranges_.begin());
-    for (; it != ranges_.end(); ++it) {
+    auto it = std::lower_bound(highlights_.begin(), highlights_.end(), erased.start, endsAtOrBefore);
+    const std::size_t first = static_cast<std::size_t>(it - highlights_.begin());
+    for (; it != highlights_.end(); ++it) {
         // Deleting within a line does not move anything on later lines, so stop there.
-        if (!removesLines && it->start.row > erased.end.row) break;
-        it->start = movedByErase(it->start, erased);
-        it->end = movedByErase(it->end, erased);
+        if (!removesLines && it->range.start.row > erased.end.row) break;
+        it->range.start = movedByErase(it->range.start, erased);
+        it->range.end = movedByErase(it->range.end, erased);
     }
-    // Moved ranges may now be empty or touch each other, or touch the range just before them.
-    tidy(ranges_, first > 0 ? first - 1 : 0, static_cast<std::size_t>(it - ranges_.begin()));
+    // Moved highlights may now be empty or touch each other, or touch the one just before them.
+    tidy(highlights_, first > 0 ? first - 1 : 0, static_cast<std::size_t>(it - highlights_.begin()));
 }
 
 } // namespace bnote

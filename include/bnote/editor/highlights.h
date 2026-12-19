@@ -6,43 +6,56 @@
 #include <utility>
 #include <vector>
 
+#include "bnote/editor/highlight_color.h"
 #include "bnote/editor/layout.h"
 
 namespace bnote {
 
-// The parts of a document the user has highlighted. Knows nothing about keys or the terminal.
+// A highlighted stretch of the document and its color.
+struct Highlight {
+    BufferRange range;
+    HighlightColor color;
+
+    bool operator==(const Highlight& other) const {
+        return range == other.range && color == other.color;
+    }
+};
+
+// The parts of a document the user has highlighted, each in one color. Knows nothing about keys
+// or the terminal.
 //
-// The ranges are always sorted, not empty, and do not overlap or touch, so a stretch of
-// highlighted text is always exactly one range and look-ups can use binary search.
-// Positions are (line, character) like the rest of the editor, and a range ends before its
-// `end`, as a selection does.
+// The highlights are always sorted, not empty, and never overlap. Two that touch have different
+// colors: a stretch of highlighted text in one color is always exactly one highlight, so
+// look-ups can use binary search. Positions are (line, character) like the rest of the editor,
+// and a highlight ends before its `end`, as a selection does.
 //
 // The text under a highlight changes as the user edits. The editor reports every change
 // with onInsert and onErase so the highlights keep following their text.
 class Highlights {
 public:
-    // The highlighted ranges in document order.
-    const std::vector<BufferRange>& ranges() const { return ranges_; }
-    bool empty() const { return ranges_.empty(); }
+    // The highlights in document order.
+    const std::vector<Highlight>& all() const { return highlights_; }
+    bool empty() const { return highlights_.empty(); }
 
-    // True if every character of `range` is highlighted. An empty range is never covered.
-    bool covers(const BufferRange& range) const;
-    // Highlights all of `range`, joining any highlight it overlaps or touches.
-    void add(const BufferRange& range);
+    // Highlights the parts of `range` that are not highlighted yet in `color`. Text that is
+    // already highlighted keeps its color.
+    void add(const BufferRange& range, HighlightColor color);
     // Un-highlights all of `range`, splitting or shortening highlights that stick out of it.
     void remove(const BufferRange& range);
-    // Removes `range` if all of it is highlighted, otherwise highlights all of it.
-    void toggle(const BufferRange& range);
-    void clear() { ranges_.clear(); }
+    // Gives the highlighted text in `range` the color `color`, splitting highlights that stick
+    // out of it. Text in `range` that is not highlighted stays that way.
+    void recolor(const BufferRange& range, HighlightColor color);
+    void clear() { highlights_.clear(); }
 
-    // `ranges` cleaned up to follow the rules above and cut to fit the document (`lines`, one
-    // entry per line): sorted, joined where they overlap or touch, empty ones dropped, and
-    // anything past the end of the text pulled back to it.
-    static std::vector<BufferRange> fitted(std::vector<BufferRange> ranges,
-                                           const std::vector<std::string>& lines);
-    // Replaces the highlights with `ranges` fitted to the document. Used when one is opened.
-    void set(std::vector<BufferRange> ranges, const std::vector<std::string>& lines) {
-        ranges_ = fitted(std::move(ranges), lines);
+    // `highlights` cleaned up to follow the rules above and cut to fit the document (`lines`, one
+    // entry per line): sorted, empty ones dropped, anything past the end of the text pulled
+    // back to it, and where two overlap, the earlier one keeps the overlap. Neighbours of the same
+    // color are joined.
+    static std::vector<Highlight> fitted(std::vector<Highlight> highlights,
+                                         const std::vector<std::string>& lines);
+    // Replaces the highlights with `highlights` fitted to the document. Used when one is opened.
+    void set(std::vector<Highlight> highlights, const std::vector<std::string>& lines) {
+        highlights_ = fitted(std::move(highlights), lines);
     }
 
     // Text was inserted at `at`; the character after it is now at `end`. Highlights after
@@ -51,11 +64,11 @@ public:
     // never extends it.
     void onInsert(BufferPosition at, BufferPosition end);
     // The text in `range` was deleted. Highlights shrink or vanish with it, and highlights
-    // that end up touching are joined.
+    // of the same color that end up touching are joined.
     void onErase(const BufferRange& range);
 
 private:
-    std::vector<BufferRange> ranges_;
+    std::vector<Highlight> highlights_;
 };
 
 } // namespace bnote

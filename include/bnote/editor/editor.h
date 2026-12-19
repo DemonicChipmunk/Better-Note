@@ -46,11 +46,16 @@ public:
     // The selected text, lines joined with '\n'. Empty when nothing is selected.
     std::string selectedText() const;
 
-    // Highlights the selection, or removes the highlight if all of it is already highlighted.
-    // Returns false, changing nothing, when nothing is selected. The selection stays.
-    bool toggleHighlight();
+    // These three act on the selection and return false, changing nothing, when nothing is
+    // selected. The selection stays.
+    // Highlights the selected text that is not highlighted yet in the default color.
+    bool highlightSelection();
+    // Gives the highlighted selected text the color `color`.
+    bool recolorSelection(HighlightColor color);
+    // Removes the highlights from the selected text.
+    bool removeHighlightsInSelection();
     // Replaces the highlights, cut to fit the document. Call after setText: setText clears them.
-    void setHighlights(std::vector<BufferRange> ranges);
+    void setHighlights(std::vector<Highlight> highlights);
     // The highlighted ranges. They move with the text as it is edited.
     const Highlights& highlights() const { return highlights_; }
 
@@ -76,6 +81,15 @@ private:
 
     TextBuffer buffer_;
     Highlights highlights_;
+
+    // Runs `change` on the selected range and returns true, or returns false if nothing is selected.
+    template <typename Change>
+    bool changeSelectionHighlights(Change change) {
+        const std::optional<BufferRange> range = selectionRange();
+        if (!range) return false;
+        change(*range);
+        return true;
+    }
     Viewport viewport_{1, 80};
     bool wrap_ = true;
     bool running_ = true;

@@ -49,24 +49,27 @@ std::vector<std::string> splitLines(const std::string& text) {
 }
 
 // The highlights as they are written in a document file, and back.
-std::vector<StoredHighlight> toStored(const std::vector<BufferRange>& ranges) {
+std::vector<StoredHighlight> toStored(const std::vector<Highlight>& highlights) {
     std::vector<StoredHighlight> stored;
-    stored.reserve(ranges.size());
-    for (const BufferRange& r : ranges) {
-        stored.push_back({static_cast<std::int64_t>(r.start.row), static_cast<std::int64_t>(r.start.col),
-                          static_cast<std::int64_t>(r.end.row), static_cast<std::int64_t>(r.end.col)});
+    stored.reserve(highlights.size());
+    for (const Highlight& h : highlights) {
+        stored.push_back({static_cast<std::int64_t>(h.range.start.row),
+                          static_cast<std::int64_t>(h.range.start.col),
+                          static_cast<std::int64_t>(h.range.end.row),
+                          static_cast<std::int64_t>(h.range.end.col), h.color});
     }
     return stored;
 }
 
-std::vector<BufferRange> fromStored(const std::vector<StoredHighlight>& stored) {
-    std::vector<BufferRange> ranges;
-    ranges.reserve(stored.size());
+std::vector<Highlight> fromStored(const std::vector<StoredHighlight>& stored) {
+    std::vector<Highlight> highlights;
+    highlights.reserve(stored.size());
     for (const StoredHighlight& h : stored) {
-        ranges.push_back({{static_cast<std::size_t>(h.startRow), static_cast<std::size_t>(h.startCol)},
-                          {static_cast<std::size_t>(h.endRow), static_cast<std::size_t>(h.endCol)}});
+        highlights.push_back({{{static_cast<std::size_t>(h.startRow), static_cast<std::size_t>(h.startCol)},
+                               {static_cast<std::size_t>(h.endRow), static_cast<std::size_t>(h.endCol)}},
+                              static_cast<HighlightColor>(h.color)});
     }
-    return ranges;
+    return highlights;
 }
 
 // True if `path` ends in ".bnote", ignoring ASCII case.
@@ -140,6 +143,7 @@ void Session::setScreenSize(std::size_t rows, std::size_t cols) {
 std::vector<Shortcut> Session::shortcuts() const {
     switch (mode_) {
     case SessionMode::Editing: {
+        if (chord_ == Chord::Color) return {{"r/g/b", "Color"}, {"F4", "Remove"}, {"Esc", "Done"}};
         std::vector<Shortcut> keys;
         if (!readOnly_) keys.push_back({"F2", "Save"});
         keys.insert(keys.end(), {
@@ -219,6 +223,10 @@ void Session::tick() {
 }
 
 void Session::handleEditing(const KeyEvent& event) {
+    // Any key ends a chord unless the chord takes it.
+    const Chord chord = std::exchange(chord_, Chord::None);
+    if (chord == Chord::Color && continueColorChord(event)) return;
+
     const bool changesText = event.type == KeyType::Char || event.type == KeyType::Enter ||
                              event.type == KeyType::Backspace || event.type == KeyType::Save ||
                              event.type == KeyType::Tab || event.type == KeyType::BackTab ||
@@ -267,7 +275,7 @@ void Session::handleEditing(const KeyEvent& event) {
         }
         return;
     case KeyType::Highlight:
-        toggleHighlight();
+        startColorChord();
         return;
     case KeyType::Char:
     case KeyType::Enter:
@@ -332,7 +340,7 @@ bool Session::openDocument(const std::string& path) {
         internalPath_ = path;
         externalPath_.clear();
         savedText_ = doc->current;
-        savedHighlights_ = editor_.highlights().ranges();
+        savedHighlights_ = editor_.highlights().all();
     } else {
         acquireLock(path);
         editor_.setText(bytes);
@@ -343,6 +351,7 @@ bool Session::openDocument(const std::string& path) {
         savedHighlights_.clear();
     }
     selection_ = 0;
+    chord_ = Chord::None;
     pendingOverwrite_.clear();
     quitAfterSave_ = false;
     autosave_.noteSaved();
@@ -734,22 +743,56 @@ void Session::quit() {
 
 bool Session::dirty() const {
     if (editor_.text() != savedText_) return true;
-    return keepsHighlights() && editor_.highlights().ranges() != savedHighlights_;
+    return keepsHighlights() && editor_.highlights().all() != savedHighlights_;
+}
+
+// The color channel the key turns on or off in the color chord, if it is one of r, g and b.
+static std::optional<HighlightColor> colorChannelFor(const KeyEvent& event) {
+    if (event.type != KeyType::Char) return std::nullopt;
+    switch (event.ch) {
+    case U'r': return kRedChannel;
+    case U'g': return kGreenChannel;
+    case U'b': return kBlueChannel;
+    default:   return std::nullopt;
+    }
 }
 
 // A plain text file has nowhere to put highlights; every other document does.
 bool Session::keepsHighlights() const { return !internalPath_.empty() || externalPath_.empty(); }
 
-void Session::toggleHighlight() {
+void Session::startColorChord() {
     if (!keepsHighlights()) {
         message_ = "Highlights are only kept in bnote documents.";
         return;
     }
-    if (!editor_.toggleHighlight()) {
+    if (!editor_.highlightSelection()) {
         message_ = "Select text first (Shift+Arrows), then press F4.";
         return;
     }
+    chord_ = Chord::Color;
+    chordColor_.reset();
+    message_ = colorChordMessage();
     if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+}
+
+bool Session::continueColorChord(const KeyEvent& event) {
+    if (event.type == KeyType::Highlight) {
+        editor_.removeHighlightsInSelection();  // the chord is over
+    } else if (const std::optional<HighlightColor> channel = colorChannelFor(event)) {
+        chordColor_ = static_cast<HighlightColor>(chordColor_.value_or(kBlack) ^ *channel);
+        editor_.recolorSelection(*chordColor_);
+        chord_ = Chord::Color;
+        message_ = colorChordMessage();
+    } else {
+        return false;
+    }
+    if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+    return true;
+}
+
+std::string Session::colorChordMessage() const {
+    const std::string color = chordColor_ ? std::string(highlightColorName(*chordColor_)) + " | " : "";
+    return "Color: " + color + "r g b to mix, F4 again removes, other key done.";
 }
 
 bool Session::save() {
@@ -763,7 +806,7 @@ bool Session::saveInternal(const std::string& path) {
     if (next.size() == 0 || next.at(next.size() - 1).text != text) {
         next.record(text, clock_());
     }
-    const std::vector<BufferRange>& highlights = editor_.highlights().ranges();
+    const std::vector<Highlight>& highlights = editor_.highlights().all();
     if (!store_.write(path, serializeDocument(StoredDocument{text, next.versions(), toStored(highlights)}))) {
         message_ = "Could not save: writing the file failed.";
         return false;
@@ -802,7 +845,7 @@ void Session::revertSelected() {
     next.revertTo(selection_, now);
 
     // Versions hold no highlights. The current ones stay, cut to fit the restored text.
-    const std::vector<BufferRange> kept = Highlights::fitted(editor_.highlights().ranges(), splitLines(restored));
+    const std::vector<Highlight> kept = Highlights::fitted(editor_.highlights().all(), splitLines(restored));
 
     if (!store_.write(internalPath_,
                       serializeDocument(StoredDocument{restored, next.versions(), toStored(kept)}))) {

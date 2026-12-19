@@ -12,6 +12,7 @@ namespace {
 using bnote::Editor;
 using bnote::KeyEvent;
 using bnote::KeyType;
+using namespace bnote;  // the color constants: kRed, kGreen, ...
 
 void press(Editor& editor, KeyType type, char32_t ch = U'\0') {
     editor.handle(KeyEvent{type, ch});
@@ -365,8 +366,8 @@ TEST(EditorTest, SelectMatchCountsCharactersNotBytes) {
 
 namespace {
 
-using bnote_test::Ranges;
-using bnote_test::range;
+using bnote_test::Marked;
+using bnote_test::mark;
 
 void pressTimes(Editor& editor, KeyType type, int times) {
     for (int i = 0; i < times; ++i) press(editor, type);
@@ -378,7 +379,7 @@ void markOnLine(Editor& editor, int from, int to) {
     press(editor, KeyType::Home);
     pressTimes(editor, KeyType::Right, from);
     pressTimes(editor, KeyType::ShiftRight, to - from);
-    editor.toggleHighlight();
+    editor.highlightSelection();
     press(editor, KeyType::Escape);
 }
 
@@ -389,54 +390,104 @@ TEST(EditorHighlightTest, StartsWithNoHighlights) {
     EXPECT_TRUE(editor.highlights().empty());
 }
 
-TEST(EditorHighlightTest, ToggleHighlightHighlightsTheSelection) {
+TEST(EditorHighlightTest, HighlightSelectionHighlightsItInTheDefaultColor) {
     Editor editor;
     editor.setText("hello world");
     press(editor, KeyType::Home);
     pressTimes(editor, KeyType::ShiftRight, 5);
-    editor.toggleHighlight();
+    editor.highlightSelection();
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 5, kDefaultHighlightColor)}));
 }
 
-TEST(EditorHighlightTest, ToggleHighlightReportsWhetherThereWasASelection) {
+TEST(EditorHighlightTest, TheThreeSelectionCommandsReportWhetherThereWasASelection) {
     Editor editor;
     editor.setText("hello");
-    EXPECT_FALSE(editor.toggleHighlight());
+    EXPECT_FALSE(editor.highlightSelection());
+    EXPECT_FALSE(editor.recolorSelection(kRed));
+    EXPECT_FALSE(editor.removeHighlightsInSelection());
     EXPECT_TRUE(editor.highlights().empty());
 
     press(editor, KeyType::ShiftLeft);
-    EXPECT_TRUE(editor.toggleHighlight());
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 4, 0, 5)}));
+    EXPECT_TRUE(editor.highlightSelection());
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 4, 0, 5)}));
+    EXPECT_TRUE(editor.recolorSelection(kRed));
+    EXPECT_TRUE(editor.removeHighlightsInSelection());
 }
 
-TEST(EditorHighlightTest, ToggleHighlightWithNothingSelectedChangesNothing) {
-    Editor editor;
-    editor.setText("hello");
-    editor.toggleHighlight();
-    EXPECT_TRUE(editor.highlights().empty());
-}
-
-TEST(EditorHighlightTest, TheSelectionStaysAfterHighlighting) {
+TEST(EditorHighlightTest, TheSelectionStaysAfterTheSelectionCommands) {
     Editor editor;
     editor.setText("hello world");
     press(editor, KeyType::Home);
     pressTimes(editor, KeyType::ShiftRight, 5);
-    editor.toggleHighlight();
 
+    editor.highlightSelection();
+    EXPECT_EQ(editor.selectedText(), "hello");
+    editor.recolorSelection(kBlue);
+    EXPECT_EQ(editor.selectedText(), "hello");
+    editor.removeHighlightsInSelection();
     EXPECT_EQ(editor.selectedText(), "hello");
 }
 
-TEST(EditorHighlightTest, ToggleHighlightOnAHighlightedSelectionRemovesTheHighlight) {
+TEST(EditorHighlightTest, HighlightSelectionKeepsTheColorsOfTextThatIsAlreadyHighlighted) {
+    Editor editor;
+    editor.setText("hello world");
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    editor.highlightSelection();
+    editor.recolorSelection(kRed);
+
+    press(editor, KeyType::Escape);
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 8);  // "hello wo": the first five are already red
+    editor.highlightSelection();
+
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 5, kRed), mark(0, 5, 0, 8, kYellow)}));
+}
+
+TEST(EditorHighlightTest, HighlightSelectionOnAnAlreadyHighlightedSelectionChangesNothing) {
     Editor editor;
     editor.setText("hello world");
     markOnLine(editor, 0, 5);
-    ASSERT_FALSE(editor.highlights().empty());
-
     press(editor, KeyType::Home);
     pressTimes(editor, KeyType::ShiftRight, 5);
-    editor.toggleHighlight();
+    editor.highlightSelection();
+
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 5)}));
+}
+
+TEST(EditorHighlightTest, RecolorSelectionRecolorsOnlyTheSelectedHighlightedText) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 8);  // "hello wo"
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Right, 2);
+    pressTimes(editor, KeyType::ShiftRight, 9);  // "llo world": overlaps the end of the highlight
+    editor.recolorSelection(kBlue);
+
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 2), mark(0, 2, 0, 8, kBlue)}));
+}
+
+TEST(EditorHighlightTest, RecolorSelectionWithNoHighlightedTextChangesNothing) {
+    Editor editor;
+    editor.setText("hello world");
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    editor.recolorSelection(kGreen);
+
     EXPECT_TRUE(editor.highlights().empty());
+}
+
+TEST(EditorHighlightTest, RemoveHighlightsInSelectionRemovesThemAndLeavesTheRest) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 11);
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Right, 3);
+    pressTimes(editor, KeyType::ShiftRight, 4);  // "lo w"
+    editor.removeHighlightsInSelection();
+
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 3), mark(0, 7, 0, 11)}));
 }
 
 TEST(EditorHighlightTest, HighlightsSpanLines) {
@@ -446,9 +497,9 @@ TEST(EditorHighlightTest, HighlightsSpanLines) {
     pressTimes(editor, KeyType::Up, 2);
     pressTimes(editor, KeyType::Right, 1);
     pressTimes(editor, KeyType::ShiftDown, 2);
-    editor.toggleHighlight();
+    editor.highlightSelection();
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 1, 2, 1)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 1, 2, 1)}));
 }
 
 TEST(EditorHighlightTest, MovingTheCursorLeavesHighlightsAlone) {
@@ -460,7 +511,7 @@ TEST(EditorHighlightTest, MovingTheCursorLeavesHighlightsAlone) {
     press(editor, KeyType::ToggleWrap);
     press(editor, KeyType::WordLeft);
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 2, 0, 7)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 2, 0, 7)}));
 }
 
 TEST(EditorHighlightTest, TypingBeforeAHighlightMovesIt) {
@@ -470,7 +521,7 @@ TEST(EditorHighlightTest, TypingBeforeAHighlightMovesIt) {
     press(editor, KeyType::Home);
     typeText(editor, "ab");
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 8, 0, 13)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 8, 0, 13)}));
     EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"abhello world"});
 }
 
@@ -481,7 +532,7 @@ TEST(EditorHighlightTest, TypingInsideAHighlightExtendsIt) {
     pressTimes(editor, KeyType::Left, 2);
     typeText(editor, "XY");
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 7)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 7)}));
 }
 
 TEST(EditorHighlightTest, TypingRightAfterAHighlightDoesNotExtendIt) {
@@ -490,7 +541,7 @@ TEST(EditorHighlightTest, TypingRightAfterAHighlightDoesNotExtendIt) {
     markOnLine(editor, 0, 5);
     typeText(editor, "!!");
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 5)}));
 }
 
 TEST(EditorHighlightTest, TypingRightBeforeAHighlightDoesNotExtendIt) {
@@ -500,7 +551,7 @@ TEST(EditorHighlightTest, TypingRightBeforeAHighlightDoesNotExtendIt) {
     press(editor, KeyType::Home);
     typeText(editor, "!");
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 1, 0, 6)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 1, 0, 6)}));
 }
 
 TEST(EditorHighlightTest, TypingAfterAHighlightLeavesItAlone) {
@@ -510,7 +561,7 @@ TEST(EditorHighlightTest, TypingAfterAHighlightLeavesItAlone) {
     press(editor, KeyType::End);
     typeText(editor, "xyz");
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 5)}));
 }
 
 TEST(EditorHighlightTest, TypingOnAnotherLineLeavesAHighlightAlone) {
@@ -521,7 +572,7 @@ TEST(EditorHighlightTest, TypingOnAnotherLineLeavesAHighlightAlone) {
     press(editor, KeyType::End);
     typeText(editor, "more");
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 1, 1, 4)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(1, 1, 1, 4)}));
 }
 
 TEST(EditorHighlightTest, EnterBeforeAHighlightMovesItDown) {
@@ -532,7 +583,7 @@ TEST(EditorHighlightTest, EnterBeforeAHighlightMovesItDown) {
     press(editor, KeyType::Home);
     press(editor, KeyType::Enter);
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(2, 0, 2, 3)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(2, 0, 2, 3)}));
 }
 
 TEST(EditorHighlightTest, EnterInsideAHighlightSplitsTheLineButKeepsItWhole) {
@@ -543,7 +594,7 @@ TEST(EditorHighlightTest, EnterInsideAHighlightSplitsTheLineButKeepsItWhole) {
     press(editor, KeyType::Enter);
 
     EXPECT_EQ(editor.buffer().lines(), (std::vector<std::string>{"hello", " world"}));
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 1, 6)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 1, 6)}));
 }
 
 TEST(EditorHighlightTest, EnterBeforeAHighlightOnTheSameLineMovesItToTheNewLine) {
@@ -554,7 +605,7 @@ TEST(EditorHighlightTest, EnterBeforeAHighlightOnTheSameLineMovesItToTheNewLine)
     pressTimes(editor, KeyType::Right, 5);
     press(editor, KeyType::Enter);
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 1, 1, 6)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(1, 1, 1, 6)}));
 }
 
 TEST(EditorHighlightTest, BackspaceBeforeAHighlightMovesItBack) {
@@ -565,7 +616,7 @@ TEST(EditorHighlightTest, BackspaceBeforeAHighlightMovesItBack) {
     pressTimes(editor, KeyType::Right, 3);
     press(editor, KeyType::Backspace);
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 5, 0, 10)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 5, 0, 10)}));
 }
 
 TEST(EditorHighlightTest, BackspaceInsideAHighlightShrinksIt) {
@@ -575,7 +626,7 @@ TEST(EditorHighlightTest, BackspaceInsideAHighlightShrinksIt) {
     pressTimes(editor, KeyType::Left, 2);
     press(editor, KeyType::Backspace);
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 4)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 4)}));
 }
 
 TEST(EditorHighlightTest, BackspaceOverTheLastHighlightedCharacterRemovesTheHighlight) {
@@ -596,7 +647,7 @@ TEST(EditorHighlightTest, BackspaceAtTheStartOfALineMovesItsHighlightsUpOntoTheP
     press(editor, KeyType::Backspace);
 
     EXPECT_EQ(editor.text(), "abcd");
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 2, 0, 4)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 2, 0, 4)}));
 }
 
 TEST(EditorHighlightTest, BackspaceBeforeALaterLineDoesNotTouchItsHighlight) {
@@ -607,7 +658,7 @@ TEST(EditorHighlightTest, BackspaceBeforeALaterLineDoesNotTouchItsHighlight) {
     press(editor, KeyType::Home);
     press(editor, KeyType::Backspace);  // joins lines 0 and 1
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 0, 1, 2)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(1, 0, 1, 2)}));
 }
 
 TEST(EditorHighlightTest, DeletingTheSelectionRemovesItsHighlight) {
@@ -632,7 +683,7 @@ TEST(EditorHighlightTest, TypingOverPartOfAHighlightKeepsTheRest) {
     typeText(editor, "X");
 
     EXPECT_EQ(editor.text(), "helXrld");
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 3)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 3)}));
 }
 
 TEST(EditorHighlightTest, DeletingAcrossLinesPullsLaterHighlightsUp) {
@@ -645,7 +696,7 @@ TEST(EditorHighlightTest, DeletingAcrossLinesPullsLaterHighlightsUp) {
     press(editor, KeyType::Backspace);
 
     EXPECT_EQ(editor.text(), "bbb\nccc");
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 0, 1, 3)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(1, 0, 1, 3)}));
 }
 
 TEST(EditorHighlightTest, TabInsertsSpacesAndMovesAHighlightOnTheLine) {
@@ -656,7 +707,7 @@ TEST(EditorHighlightTest, TabInsertsSpacesAndMovesAHighlightOnTheLine) {
     press(editor, KeyType::Tab);
 
     EXPECT_EQ(editor.text(), "    ab");
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 4, 0, 6)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 4, 0, 6)}));
 }
 
 TEST(EditorHighlightTest, TabInsideAHighlightExtendsIt) {
@@ -666,7 +717,7 @@ TEST(EditorHighlightTest, TabInsideAHighlightExtendsIt) {
     pressTimes(editor, KeyType::Left, 2);
     press(editor, KeyType::Tab);  // two spaces to reach column 4
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 6)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 6)}));
 }
 
 TEST(EditorHighlightTest, IndentingSelectedLinesMovesTheirHighlightsAndOutdentingMovesThemBack) {
@@ -680,11 +731,11 @@ TEST(EditorHighlightTest, IndentingSelectedLinesMovesTheirHighlightsAndOutdentin
 
     press(editor, KeyType::Tab);
     EXPECT_EQ(editor.text(), "    a\n    b");
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 4, 1, 5)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(1, 4, 1, 5)}));
 
     press(editor, KeyType::BackTab);
     EXPECT_EQ(editor.text(), "a\nb");
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 0, 1, 1)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(1, 0, 1, 1)}));
 }
 
 TEST(EditorHighlightTest, OutdentingMovesAHighlightStartingAfterTheIndentBack) {
@@ -694,7 +745,7 @@ TEST(EditorHighlightTest, OutdentingMovesAHighlightStartingAfterTheIndentBack) {
     press(editor, KeyType::BackTab);
 
     EXPECT_EQ(editor.text(), "word");
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 4)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 4)}));
 }
 
 TEST(EditorHighlightTest, SetTextClearsHighlights) {
@@ -706,12 +757,12 @@ TEST(EditorHighlightTest, SetTextClearsHighlights) {
     EXPECT_TRUE(editor.highlights().empty());
 }
 
-TEST(EditorHighlightTest, SetHighlightsInstallsRangesCutToTheDocument) {
+TEST(EditorHighlightTest, SetHighlightsInstallsHighlightsCutToTheDocumentKeepingTheirColors) {
     Editor editor;
     editor.setText("hello\nworld");
-    editor.setHighlights({range(0, 2, 0, 50), range(1, 0, 9, 9)});
+    editor.setHighlights({mark(0, 2, 0, 50, kRed), mark(1, 0, 9, 9, kBlue)});
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 2, 0, 5), range(1, 0, 1, 5)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 2, 0, 5, kRed), mark(1, 0, 1, 5, kBlue)}));
 }
 
 TEST(EditorHighlightTest, FindingTextLeavesHighlightsAlone) {
@@ -720,5 +771,39 @@ TEST(EditorHighlightTest, FindingTextLeavesHighlightsAlone) {
     markOnLine(editor, 0, 5);
     editor.selectMatch("world", true);
 
-    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 5)}));
+}
+
+TEST(EditorHighlightTest, HighlightsKeepTheirColorsAsTextIsEdited) {
+    Editor editor;
+    editor.setText("hello world");
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    editor.highlightSelection();
+    editor.recolorSelection(kRed);
+    press(editor, KeyType::End);
+    pressTimes(editor, KeyType::ShiftLeft, 5);
+    editor.highlightSelection();
+    editor.recolorSelection(kBlue);
+    press(editor, KeyType::Escape);
+
+    press(editor, KeyType::Home);
+    typeText(editor, ">>");
+    press(editor, KeyType::Enter);
+
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(1, 0, 1, 5, kRed), mark(1, 6, 1, 11, kBlue)}));
+}
+
+TEST(EditorHighlightTest, TypingInsideAHighlightKeepsItsColor) {
+    Editor editor;
+    editor.setText("hello world");
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    editor.highlightSelection();
+    editor.recolorSelection(kMagenta);
+    press(editor, KeyType::Escape);  // the cursor is at the end of the highlight
+    pressTimes(editor, KeyType::Left, 2);
+    typeText(editor, "XY");
+
+    EXPECT_EQ(editor.highlights().all(), (Marked{mark(0, 0, 0, 7, kMagenta)}));
 }
