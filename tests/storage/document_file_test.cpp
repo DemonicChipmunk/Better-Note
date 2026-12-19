@@ -240,12 +240,72 @@ TEST(DocumentFileTest, RejectsANegativeOrNonNumericColor) {
     EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1 red\n")).has_value());
 }
 
-TEST(DocumentFileTest, RejectsAHighlightLineWithoutAColor) {
-    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1\n")).has_value());
-}
 
 TEST(DocumentFileTest, AcceptsTheLargestColor) {
     auto parsed = parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1 7\n"));
     ASSERT_TRUE(parsed.has_value());
     EXPECT_EQ(parsed->highlights, (std::vector<StoredHighlight>{highlight(0, 0, 0, 1, 7)}));
+}
+
+// ---- files written by earlier versions ----
+//
+// Before highlights existed, a file ended after its versions. The first highlights had four numbers a
+// line and no color; they were all drawn the same, in yellow. Both must still open, and the colors that
+// older files lack are filled in with that yellow.
+
+namespace {
+
+// A file as the first version of highlights wrote it: four numbers on each highlight line.
+const char* const kHighlightsWithoutColors =
+    "BNOTE 1\nCURRENT 11\nhello worldVERSIONS 1\nVERSION 0 5 1\nx"
+    "HIGHLIGHTS 2\n0 1 0 3\n0 6 1 0\n";
+
+}  // namespace
+
+TEST(DocumentFileLegacyTest, AFileWithNoHighlightsBlockAtAllStillOpens) {
+    auto parsed = parseDocument("BNOTE 1\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx");
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->current, "abc");
+    EXPECT_TRUE(parsed->highlights.empty());
+    ASSERT_EQ(parsed->versions.size(), 1u);
+}
+
+TEST(DocumentFileLegacyTest, HighlightLinesWithoutAColorOpenAsYellow) {
+    auto parsed = parseDocument(kHighlightsWithoutColors);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->current, "hello world");
+    EXPECT_EQ(parsed->highlights, (std::vector<StoredHighlight>{highlight(0, 1, 0, 3, 3), highlight(0, 6, 1, 0, 3)}));
+}
+
+TEST(DocumentFileLegacyTest, AFileMayMixLinesWithAndWithoutAColor) {
+    auto parsed = parseDocument(withTail("HIGHLIGHTS 3\n0 0 0 1\n0 2 0 3 4\n0 4 0 5\n"));
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->highlights,
+              (std::vector<StoredHighlight>{highlight(0, 0, 0, 1, 3), highlight(0, 2, 0, 3, 4), highlight(0, 4, 0, 5, 3)}));
+}
+
+TEST(DocumentFileLegacyTest, AnOldFileIsWrittenInTheCurrentFormatWhenItIsSavedAgain) {
+    auto parsed = parseDocument(kHighlightsWithoutColors);
+    ASSERT_TRUE(parsed.has_value());
+    const std::string rewritten = serializeDocument(*parsed);
+    EXPECT_NE(rewritten.find("HIGHLIGHTS 2\n0 1 0 3 3\n0 6 1 0 3\n"), std::string::npos);
+    auto again = parseDocument(rewritten);
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(again->highlights, parsed->highlights);
+    EXPECT_EQ(again->current, parsed->current);
+}
+
+TEST(DocumentFileLegacyTest, AnOldLineWithoutAColorStillHasToBeWellFormed) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1")).has_value());       // no line end
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 1\n")).has_value());       // too few numbers
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n-1 0 0 1\n")).has_value());    // negative
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n2 3 2 3\n")).has_value());     // empty
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 5 0 2\n")).has_value());     // backwards
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1\njunk")).has_value()); // trailing bytes
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 2\n0 0 0 1\n")).has_value());     // missing line
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1 \n")).has_value());    // empty color
+}
+
+TEST(DocumentFileLegacyTest, ALineWithMoreThanFiveNumbersIsStillRejected) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1 3 4\n")).has_value());
 }

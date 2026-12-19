@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 #include "bnote/editor/highlight_color.h"
@@ -28,6 +29,12 @@ public:
 
     // Reads decimal digits (optionally negative) terminated by `end`.
     bool integer(char end, std::int64_t& out) {
+        char found = 0;
+        return integer(std::string_view(&end, 1), out, found);
+    }
+
+    // The same, ended by any one of `ends`; `end` is the one that was there.
+    bool integer(std::string_view ends, std::int64_t& out, char& end) {
         bool negative = false;
         if (pos_ < bytes_.size() && bytes_[pos_] == '-') {
             negative = true;
@@ -43,8 +50,8 @@ public:
             ++pos_;
             ++digits;
         }
-        if (digits == 0 || pos_ >= bytes_.size() || bytes_[pos_] != end) return false;
-        ++pos_;
+        if (digits == 0 || pos_ >= bytes_.size() || ends.find(bytes_[pos_]) == std::string_view::npos) return false;
+        end = bytes_[pos_++];
         out = negative ? -value : value;
         return true;
     }
@@ -65,7 +72,9 @@ private:
     std::size_t pos_ = 0;
 };
 
-// One highlight per line: "startRow startCol endRow endCol color".
+// One highlight per line: "startRow startCol endRow endCol color". Files from the first version
+// of highlights have no color on a line ("startRow startCol endRow endCol"); those highlights
+// were all yellow, so that is the color they get. Everything is written in the full form.
 std::string serializeHighlights(const std::vector<StoredHighlight>& highlights) {
     std::string out = "HIGHLIGHTS " + std::to_string(highlights.size()) + "\n";
     for (const StoredHighlight& h : highlights) {
@@ -82,10 +91,13 @@ bool parseHighlights(Reader& r, std::vector<StoredHighlight>& out) {
     if (!r.literal("HIGHLIGHTS ") || !r.integer('\n', count) || count < 0) return false;
     for (std::int64_t i = 0; i < count; ++i) {
         StoredHighlight h{};
+        char afterEndCol = 0;
         if (!r.integer(' ', h.startRow) || !r.integer(' ', h.startCol) ||
-            !r.integer(' ', h.endRow) || !r.integer(' ', h.endCol) || !r.integer('\n', h.color)) {
+            !r.integer(' ', h.endRow) || !r.integer(" \n", h.endCol, afterEndCol)) {
             return false;
         }
+        h.color = kDefaultHighlightColor;
+        if (afterEndCol == ' ' && !r.integer('\n', h.color)) return false;
         const bool negative = h.startRow < 0 || h.startCol < 0 || h.endRow < 0 || h.endCol < 0;
         const bool coversText = h.startRow < h.endRow || (h.startRow == h.endRow && h.startCol < h.endCol);
         const bool knownColor = h.color >= 0 && h.color <= kMaxHighlightColor;

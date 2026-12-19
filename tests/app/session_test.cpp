@@ -2284,3 +2284,115 @@ TEST_F(SessionJumpTest, TheChordBarListsEveryKeyThatWorksInTheChord) {
     EXPECT_EQ(bar, (std::vector<bnote::Shortcut>{{"r/g/b", "Filter color"}, {"a", "All colors"}, {"F3", "Next"},
                                                  {"Shift+F3", "Previous"}, {"Esc", "Done"}}));
 }
+
+// ---- documents saved by earlier versions ----
+
+namespace {
+
+class SessionLegacyFileTest : public SessionJumpTest {
+protected:
+    // A document as the first version of highlights saved it: four numbers on each highlight line.
+    static std::string legacyHighlightFile() {
+        return "BNOTE 1\nCURRENT 11\nhello worldVERSIONS 1\nVERSION 0 1700000000 11\nhello world"
+               "HIGHLIGHTS 2\n0 0 0 5\n0 6 0 11\n";
+    }
+    // A document saved before highlights existed: nothing after the versions.
+    static std::string beforeHighlightsFile() {
+        return "BNOTE 1\nCURRENT 11\nhello worldVERSIONS 1\nVERSION 0 1700000000 11\nhello world";
+    }
+};
+
+}  // namespace
+
+TEST_F(SessionLegacyFileTest, ADocumentFromBeforeHighlightsOpensWithNone) {
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_EQ(editorText(), "hello world");
+    EXPECT_TRUE(highlights().empty());
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(session.history().size(), 1u);
+}
+
+TEST_F(SessionLegacyFileTest, ADocumentFromBeforeHighlightsCanBeHighlightedAndSaved) {
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    highlight(0, 5);
+    press(KeyType::Save);
+    EXPECT_EQ(storedHighlights("old"), (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, 3}}));
+    EXPECT_EQ(session.history().size(), 1u);
+}
+
+TEST_F(SessionLegacyFileTest, HighlightsWithoutColorsOpenAsYellow) {
+    store.files[pathFor("old")] = legacyHighlightFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kYellow), mark(0, 6, 0, 11, bnote::kYellow)}));
+    EXPECT_EQ(editorText(), "hello world");
+}
+
+TEST_F(SessionLegacyFileTest, OpeningAnOldFileDoesNotMarkItUnsavedOrChangeIt) {
+    store.files[pathFor("old")] = legacyHighlightFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(session.message().find("damaged"), std::string::npos);
+    EXPECT_EQ(store.files[pathFor("old")], legacyHighlightFile());  // nothing is rewritten just by opening
+}
+
+TEST_F(SessionLegacyFileTest, TheNextSaveWritesTheCurrentFormatAndKeepsEverything) {
+    store.files[pathFor("old")] = legacyHighlightFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    press(KeyType::End);
+    type("!");
+    press(KeyType::Save);
+
+    const std::string saved = store.files[pathFor("old")];
+    EXPECT_NE(saved.find("HIGHLIGHTS 2\n0 0 0 5 3\n0 6 0 11 3\n"), std::string::npos);
+    EXPECT_EQ(storedHighlights("old"),
+              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, 3}, {0, 6, 0, 11, 3}}));
+
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("old")));
+    EXPECT_EQ(other.editor().text(), "hello world!");
+    EXPECT_EQ(other.editor().highlights().all(),
+              (Marked{mark(0, 0, 0, 5, bnote::kYellow), mark(0, 6, 0, 11, bnote::kYellow)}));
+    EXPECT_FALSE(other.hasUnsavedChanges());
+}
+
+TEST_F(SessionLegacyFileTest, AnOldHighlightCanBeRecoloredAndTheColorIsSaved) {
+    store.files[pathFor("old")] = legacyHighlightFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    startChord(0, 5);
+    type("b");
+    press(KeyType::Save);
+    EXPECT_EQ(storedHighlights("old"),
+              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, 4}, {0, 6, 0, 11, 3}}));
+}
+
+TEST_F(SessionLegacyFileTest, AnOldFileTakesPartInJumping) {
+    store.files[pathFor("old")] = legacyHighlightFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    press(KeyType::Home);
+    press(KeyType::JumpNext);
+    EXPECT_EQ(selected(), "world");
+    EXPECT_EQ(session.message(), "Highlight 2 of 2");
+    type("g");  // yellow is red + green, so green alone is not it
+    EXPECT_EQ(session.message(), "No green highlights.");
+    type("r");  // red + green: yellow, which is what the old highlights became
+    EXPECT_EQ(session.message(), "Highlight 2 of 2 (yellow)");  // the first one starts where the jump did
+    EXPECT_EQ(selected(), "world");
+}
+
+TEST_F(SessionLegacyFileTest, AnOldFileThatIsOpenElsewhereIsStillReadOnlyAndReadable) {
+    store.files[pathFor("old")] = legacyHighlightFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("old")));
+    EXPECT_TRUE(other.readOnly());
+    EXPECT_EQ(other.editor().highlights().all().size(), 2u);
+    EXPECT_EQ(store.files[pathFor("old")], legacyHighlightFile());
+}
+
+TEST_F(SessionLegacyFileTest, ADamagedHighlightLineIsStillReportedAsDamaged) {
+    store.files[pathFor("bad")] = "BNOTE 1\nCURRENT 2\nhiVERSIONS 0\nHIGHLIGHTS 1\n0 0 0\n";
+    EXPECT_FALSE(session.openDocument(pathFor("bad")));
+    EXPECT_NE(session.message().find("damaged"), std::string::npos);
+}

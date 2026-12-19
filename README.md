@@ -95,6 +95,11 @@ later jumps (the status bar shows it, for example "Highlight 2 of 3 (red)") unti
 it. Any other key ends the choice and does what it normally does, and F4 starts choosing a
 color for the highlight you landed on. The filter is not saved with the document.
 
+Documents saved by earlier versions open as they were: ones with no highlights stay that
+way, and highlights saved before colors existed open as yellow, which is how they looked.
+Nothing is rewritten just by opening a file; the next time the document is saved it is
+written in the current format.
+
 Highlights belong to bnote documents. A plain text file opened with `--open`, or a plain-text
 copy saved with F12, has nowhere to keep them. Version history does not include highlights:
 reverting keeps the current highlights, cut to fit the older text.
