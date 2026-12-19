@@ -5,6 +5,7 @@
 
 #include "bnote/editor/editor.h"
 #include "bnote/text/utf8.h"
+#include "../support/ranges.h"
 
 namespace {
 
@@ -358,4 +359,366 @@ TEST(EditorTest, SelectMatchCountsCharactersNotBytes) {
     EXPECT_EQ(editor.selectMatch("wörld", true), Editor::FindResult::Wrapped);
     EXPECT_EQ(editor.buffer().col(), 11u);
     EXPECT_EQ(editor.selectedText(), "wörld");
+}
+
+// ---- highlights ----
+
+namespace {
+
+using bnote_test::Ranges;
+using bnote_test::range;
+
+void pressTimes(Editor& editor, KeyType type, int times) {
+    for (int i = 0; i < times; ++i) press(editor, type);
+}
+
+// On the cursor's line, highlights characters [from, to) with F4 and leaves the cursor at `to`
+// with nothing selected.
+void markOnLine(Editor& editor, int from, int to) {
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Right, from);
+    pressTimes(editor, KeyType::ShiftRight, to - from);
+    editor.toggleHighlight();
+    press(editor, KeyType::Escape);
+}
+
+} // namespace
+
+TEST(EditorHighlightTest, StartsWithNoHighlights) {
+    Editor editor;
+    EXPECT_TRUE(editor.highlights().empty());
+}
+
+TEST(EditorHighlightTest, ToggleHighlightHighlightsTheSelection) {
+    Editor editor;
+    editor.setText("hello world");
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    editor.toggleHighlight();
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
+}
+
+TEST(EditorHighlightTest, ToggleHighlightReportsWhetherThereWasASelection) {
+    Editor editor;
+    editor.setText("hello");
+    EXPECT_FALSE(editor.toggleHighlight());
+    EXPECT_TRUE(editor.highlights().empty());
+
+    press(editor, KeyType::ShiftLeft);
+    EXPECT_TRUE(editor.toggleHighlight());
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 4, 0, 5)}));
+}
+
+TEST(EditorHighlightTest, ToggleHighlightWithNothingSelectedChangesNothing) {
+    Editor editor;
+    editor.setText("hello");
+    editor.toggleHighlight();
+    EXPECT_TRUE(editor.highlights().empty());
+}
+
+TEST(EditorHighlightTest, TheSelectionStaysAfterHighlighting) {
+    Editor editor;
+    editor.setText("hello world");
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    editor.toggleHighlight();
+
+    EXPECT_EQ(editor.selectedText(), "hello");
+}
+
+TEST(EditorHighlightTest, ToggleHighlightOnAHighlightedSelectionRemovesTheHighlight) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    ASSERT_FALSE(editor.highlights().empty());
+
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    editor.toggleHighlight();
+    EXPECT_TRUE(editor.highlights().empty());
+}
+
+TEST(EditorHighlightTest, HighlightsSpanLines) {
+    Editor editor;
+    editor.setText("one\ntwo\nthree");
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Up, 2);
+    pressTimes(editor, KeyType::Right, 1);
+    pressTimes(editor, KeyType::ShiftDown, 2);
+    editor.toggleHighlight();
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 1, 2, 1)}));
+}
+
+TEST(EditorHighlightTest, MovingTheCursorLeavesHighlightsAlone) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 2, 7);
+    press(editor, KeyType::Home);
+    press(editor, KeyType::End);
+    press(editor, KeyType::ToggleWrap);
+    press(editor, KeyType::WordLeft);
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 2, 0, 7)}));
+}
+
+TEST(EditorHighlightTest, TypingBeforeAHighlightMovesIt) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 6, 11);
+    press(editor, KeyType::Home);
+    typeText(editor, "ab");
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 8, 0, 13)}));
+    EXPECT_EQ(editor.buffer().lines(), std::vector<std::string>{"abhello world"});
+}
+
+TEST(EditorHighlightTest, TypingInsideAHighlightExtendsIt) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    pressTimes(editor, KeyType::Left, 2);
+    typeText(editor, "XY");
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 7)}));
+}
+
+TEST(EditorHighlightTest, TypingRightAfterAHighlightDoesNotExtendIt) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    typeText(editor, "!!");
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
+}
+
+TEST(EditorHighlightTest, TypingRightBeforeAHighlightDoesNotExtendIt) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    press(editor, KeyType::Home);
+    typeText(editor, "!");
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 1, 0, 6)}));
+}
+
+TEST(EditorHighlightTest, TypingAfterAHighlightLeavesItAlone) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    press(editor, KeyType::End);
+    typeText(editor, "xyz");
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
+}
+
+TEST(EditorHighlightTest, TypingOnAnotherLineLeavesAHighlightAlone) {
+    Editor editor;
+    editor.setText("first\nsecond");
+    markOnLine(editor, 1, 4);  // on line 1
+    press(editor, KeyType::Up);
+    press(editor, KeyType::End);
+    typeText(editor, "more");
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 1, 1, 4)}));
+}
+
+TEST(EditorHighlightTest, EnterBeforeAHighlightMovesItDown) {
+    Editor editor;
+    editor.setText("one\ntwo");
+    markOnLine(editor, 0, 3);  // "two" on line 1
+    press(editor, KeyType::Up);
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Enter);
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(2, 0, 2, 3)}));
+}
+
+TEST(EditorHighlightTest, EnterInsideAHighlightSplitsTheLineButKeepsItWhole) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 11);
+    pressTimes(editor, KeyType::Left, 6);
+    press(editor, KeyType::Enter);
+
+    EXPECT_EQ(editor.buffer().lines(), (std::vector<std::string>{"hello", " world"}));
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 1, 6)}));
+}
+
+TEST(EditorHighlightTest, EnterBeforeAHighlightOnTheSameLineMovesItToTheNewLine) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 6, 11);
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Right, 5);
+    press(editor, KeyType::Enter);
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 1, 1, 6)}));
+}
+
+TEST(EditorHighlightTest, BackspaceBeforeAHighlightMovesItBack) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 6, 11);
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Right, 3);
+    press(editor, KeyType::Backspace);
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 5, 0, 10)}));
+}
+
+TEST(EditorHighlightTest, BackspaceInsideAHighlightShrinksIt) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    pressTimes(editor, KeyType::Left, 2);
+    press(editor, KeyType::Backspace);
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 4)}));
+}
+
+TEST(EditorHighlightTest, BackspaceOverTheLastHighlightedCharacterRemovesTheHighlight) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 2, 3);
+    press(editor, KeyType::Backspace);
+
+    EXPECT_TRUE(editor.highlights().empty());
+    EXPECT_EQ(editor.text(), "helo world");
+}
+
+TEST(EditorHighlightTest, BackspaceAtTheStartOfALineMovesItsHighlightsUpOntoThePreviousLine) {
+    Editor editor;
+    editor.setText("ab\ncd");
+    markOnLine(editor, 0, 2);  // "cd" on line 1
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Backspace);
+
+    EXPECT_EQ(editor.text(), "abcd");
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 2, 0, 4)}));
+}
+
+TEST(EditorHighlightTest, BackspaceBeforeALaterLineDoesNotTouchItsHighlight) {
+    Editor editor;
+    editor.setText("ab\ncd\nef");
+    markOnLine(editor, 0, 2);  // "ef" on line 2
+    press(editor, KeyType::Up);
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Backspace);  // joins lines 0 and 1
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 0, 1, 2)}));
+}
+
+TEST(EditorHighlightTest, DeletingTheSelectionRemovesItsHighlight) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::ShiftRight, 5);
+    press(editor, KeyType::Backspace);
+
+    EXPECT_EQ(editor.text(), " world");
+    EXPECT_TRUE(editor.highlights().empty());
+}
+
+TEST(EditorHighlightTest, TypingOverPartOfAHighlightKeepsTheRest) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    press(editor, KeyType::Home);
+    pressTimes(editor, KeyType::Right, 3);
+    pressTimes(editor, KeyType::ShiftRight, 5);  // "lo wo", overlapping the end of the highlight
+    typeText(editor, "X");
+
+    EXPECT_EQ(editor.text(), "helXrld");
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 3)}));
+}
+
+TEST(EditorHighlightTest, DeletingAcrossLinesPullsLaterHighlightsUp) {
+    Editor editor;
+    editor.setText("aaa\nbbb\nccc");
+    markOnLine(editor, 0, 3);  // "ccc" on line 2
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Up);
+    press(editor, KeyType::ShiftUp);  // selects line 0 and its line break: (0,0)-(1,0)
+    press(editor, KeyType::Backspace);
+
+    EXPECT_EQ(editor.text(), "bbb\nccc");
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 0, 1, 3)}));
+}
+
+TEST(EditorHighlightTest, TabInsertsSpacesAndMovesAHighlightOnTheLine) {
+    Editor editor;
+    editor.setText("ab");
+    markOnLine(editor, 0, 2);
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Tab);
+
+    EXPECT_EQ(editor.text(), "    ab");
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 4, 0, 6)}));
+}
+
+TEST(EditorHighlightTest, TabInsideAHighlightExtendsIt) {
+    Editor editor;
+    editor.setText("abcd");
+    markOnLine(editor, 0, 4);
+    pressTimes(editor, KeyType::Left, 2);
+    press(editor, KeyType::Tab);  // two spaces to reach column 4
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 6)}));
+}
+
+TEST(EditorHighlightTest, IndentingSelectedLinesMovesTheirHighlightsAndOutdentingMovesThemBack) {
+    Editor editor;
+    editor.setText("a\nb");
+    markOnLine(editor, 0, 1);  // "b" on line 1
+    press(editor, KeyType::Home);
+    press(editor, KeyType::Up);
+    pressTimes(editor, KeyType::ShiftDown, 1);
+    press(editor, KeyType::ShiftRight);  // selects from (0,0) to (1,1): both lines
+
+    press(editor, KeyType::Tab);
+    EXPECT_EQ(editor.text(), "    a\n    b");
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 4, 1, 5)}));
+
+    press(editor, KeyType::BackTab);
+    EXPECT_EQ(editor.text(), "a\nb");
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(1, 0, 1, 1)}));
+}
+
+TEST(EditorHighlightTest, OutdentingMovesAHighlightStartingAfterTheIndentBack) {
+    Editor editor;
+    editor.setText("    word");
+    markOnLine(editor, 4, 8);
+    press(editor, KeyType::BackTab);
+
+    EXPECT_EQ(editor.text(), "word");
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 4)}));
+}
+
+TEST(EditorHighlightTest, SetTextClearsHighlights) {
+    Editor editor;
+    editor.setText("hello");
+    markOnLine(editor, 0, 3);
+    editor.setText("something else");
+
+    EXPECT_TRUE(editor.highlights().empty());
+}
+
+TEST(EditorHighlightTest, SetHighlightsInstallsRangesCutToTheDocument) {
+    Editor editor;
+    editor.setText("hello\nworld");
+    editor.setHighlights({range(0, 2, 0, 50), range(1, 0, 9, 9)});
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 2, 0, 5), range(1, 0, 1, 5)}));
+}
+
+TEST(EditorHighlightTest, FindingTextLeavesHighlightsAlone) {
+    Editor editor;
+    editor.setText("hello world");
+    markOnLine(editor, 0, 5);
+    editor.selectMatch("world", true);
+
+    EXPECT_EQ(editor.highlights().ranges(), (Ranges{range(0, 0, 0, 5)}));
 }

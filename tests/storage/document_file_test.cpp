@@ -58,3 +58,147 @@ TEST(DocumentFileTest, RejectsTrailingBytes) {
 TEST(DocumentFileTest, RejectsHugeLength) {
     EXPECT_FALSE(parseDocument("BNOTE 1\nCURRENT 99999999999999999999\nabc").has_value());
 }
+
+// ---- highlights ----
+
+namespace {
+
+StoredHighlight highlight(std::int64_t row1, std::int64_t col1, std::int64_t row2, std::int64_t col2) {
+    return StoredHighlight{row1, col1, row2, col2};
+}
+
+}  // namespace
+
+TEST(DocumentFileTest, HighlightsRoundTrip) {
+    StoredDocument doc{"hello\nworld", {{100, "a"}}, {highlight(0, 1, 0, 3), highlight(0, 4, 1, 2)}};
+    auto parsed = parseDocument(serializeDocument(doc));
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->highlights, doc.highlights);
+    EXPECT_EQ(parsed->current, doc.current);
+    ASSERT_EQ(parsed->versions.size(), 1u);
+    EXPECT_EQ(parsed->versions[0].text, "a");
+}
+
+TEST(DocumentFileTest, HighlightsRoundTripWithoutVersions) {
+    StoredDocument doc{"abc", {}, {highlight(0, 0, 0, 3)}};
+    auto parsed = parseDocument(serializeDocument(doc));
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->highlights, doc.highlights);
+}
+
+TEST(DocumentFileTest, LargePositionsRoundTrip) {
+    StoredDocument doc{"x", {}, {highlight(12345, 678, 23456, 9)}};
+    auto parsed = parseDocument(serializeDocument(doc));
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->highlights, doc.highlights);
+}
+
+TEST(DocumentFileTest, DocumentsWithoutHighlightsAreWrittenAsBefore) {
+    // No HIGHLIGHTS block at all, so the file is byte for byte what older versions wrote.
+    const std::string bytes = serializeDocument({"abc", {{5, "x"}}});
+    EXPECT_EQ(bytes, "BNOTE 1\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx");
+    EXPECT_EQ(bytes.find("HIGHLIGHTS"), std::string::npos);
+}
+
+TEST(DocumentFileTest, HighlightsAreWrittenAfterTheVersionsOneLineEach) {
+    const std::string bytes = serializeDocument({"abc", {{5, "x"}}, {highlight(0, 1, 2, 3), highlight(4, 0, 4, 9)}});
+    EXPECT_EQ(bytes,
+              "BNOTE 1\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx"
+              "HIGHLIGHTS 2\n0 1 2 3\n4 0 4 9\n");
+}
+
+TEST(DocumentFileTest, FilesWithoutAHighlightsBlockStillParseWithNoHighlights) {
+    auto parsed = parseDocument("BNOTE 1\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx");
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_TRUE(parsed->highlights.empty());
+}
+
+TEST(DocumentFileTest, AnExplicitEmptyHighlightsBlockIsAccepted) {
+    auto parsed = parseDocument("BNOTE 1\nCURRENT 0\nVERSIONS 0\nHIGHLIGHTS 0\n");
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_TRUE(parsed->highlights.empty());
+}
+
+TEST(DocumentFileTest, TextThatLooksLikeAHighlightsBlockIsNotMistakenForOne) {
+    StoredDocument doc{"HIGHLIGHTS 1\n0 0 0 1\n", {{1, "HIGHLIGHTS 5\n"}}, {highlight(0, 2, 0, 4)}};
+    auto parsed = parseDocument(serializeDocument(doc));
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->current, doc.current);
+    EXPECT_EQ(parsed->versions[0].text, "HIGHLIGHTS 5\n");
+    EXPECT_EQ(parsed->highlights, doc.highlights);
+}
+
+namespace {
+
+// A valid file with the given text after the versions block.
+std::string withTail(const std::string& tail) {
+    return "BNOTE 1\nCURRENT 0\nVERSIONS 0\n" + tail;
+}
+
+}  // namespace
+
+TEST(DocumentFileTest, RejectsHighlightCountLargerThanTheLinesPresent) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 2\n0 0 0 1\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsHugeHighlightCount) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 99999999999999999999\n")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 9000000000000000000\n0 0 0 1\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsNegativeHighlightCount) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS -1\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsMoreHighlightLinesThanTheCount) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1\n0 2 0 3\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsTruncatedHighlightLine) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 1\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsHighlightLineWithTooManyNumbers) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1 2\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsNegativeHighlightPositions) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n-1 0 0 1\n")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 -1 0 1\n")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 -1 1\n")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 -1\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsHugeHighlightPositions) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 99999999999999999999\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsNonNumericHighlightPositions) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 a 0 1\n")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0,0,0,1\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsHighlightThatEndsBeforeItStarts) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 5 0 2\n")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n3 0 1 9\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsEmptyHighlight) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n2 3 2 3\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsTrailingBytesAfterTheHighlightsBlock) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1\njunk")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 0\njunk")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsAHighlightsBlockWithAWrongKeyword) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHT 1\n0 0 0 1\n")).has_value());
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS1\n0 0 0 1\n")).has_value());
+}
+
+TEST(DocumentFileTest, RejectsTwoHighlightsBlocks) {
+    EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1\nHIGHLIGHTS 1\n0 0 0 1\n")).has_value());
+}

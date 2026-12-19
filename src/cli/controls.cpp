@@ -27,6 +27,7 @@ const std::vector<ControlSection>& controlSections() {
             {"F12", "Save a plain-text copy to a path you choose"},
             {"Ctrl+R", "Open version history"},
             {"Ctrl+F", "Find text"},
+            {"F4", "Highlight the selected text, or remove its highlight (kept with the document)"},
             {"Ctrl+Q", "Quit (with unsaved changes, press it twice)"},
         }},
         {"Name prompt (saving a new document or a plain-text copy)", {

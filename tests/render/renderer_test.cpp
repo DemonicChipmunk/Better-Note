@@ -147,6 +147,7 @@ TEST(RendererTest, UnwrappedLongLineIsScrolledSidewaysToCursor) {
 #include "bnote/app/session.h"
 #include "bnote/storage/document_store.h"
 #include "../support/environment.h"
+#include "../support/ranges.h"
 
 namespace {
 
@@ -379,4 +380,206 @@ TEST_F(RendererSessionTest, PromptShowsKeyHintWhenItFits) {
     // The shortcut bar lists the prompt's keys whole, and drops them when they do not fit.
     EXPECT_NE(draw(10, 80).find("Enter or F2 Save   |   Esc Cancel"), std::string::npos);
     EXPECT_EQ(draw(10, 30).find("Esc Cancel"), std::string::npos);
+}
+
+// ---- highlights ----
+
+namespace {
+
+using bnote::BufferRange;
+using bnote_test::Ranges;
+using bnote_test::range;
+
+constexpr const char* kHighlight = "\x1b[30;43m";          // a highlight: black on yellow
+constexpr const char* kSelected = "\x1b[7m";                // a selection: reverse video
+constexpr const char* kSelectedHighlight = "\x1b[30;46m";   // both: black on cyan
+constexpr const char* kReset = "\x1b[0m";
+
+// Renders the buffer with the given selection and highlights, scrolled the way the editor does.
+std::string renderMarked(const TextBuffer& buffer, const std::optional<BufferRange>& selection,
+                         const Ranges& highlights, std::size_t height = 24,
+                         std::size_t width = 80, bool wrap = true) {
+    const Layout layout(buffer, width, wrap);
+    Viewport viewport(height, width);
+    const CursorPosition cursor = layout.cursor();
+    viewport.scrollTo(cursor.visualRow, wrap ? 0 : cursor.column);
+    return bnote::renderFrame(layout, viewport, selection, highlights);
+}
+
+std::string join(std::initializer_list<const char*> parts) {
+    std::string out;
+    for (const char* part : parts) out += part;
+    return out;
+}
+
+} // namespace
+
+TEST(RendererHighlightTest, HighlightedTextIsDrawnWithItsOwnStyle) {
+    const std::string frame = renderMarked(linesBuffer({"hello"}), std::nullopt, {range(0, 1, 0, 3)});
+    EXPECT_NE(frame.find(join({"h", kHighlight, "el", kReset, "lo"})), std::string::npos);
+}
+
+TEST(RendererHighlightTest, NoHighlightsDrawsNoHighlightStyle) {
+    const TextBuffer buffer = linesBuffer({"hello", "world"});
+    const std::string frame = renderMarked(buffer, std::nullopt, {});
+    EXPECT_EQ(frame.find(kHighlight), std::string::npos);
+    EXPECT_EQ(frame.find(kSelectedHighlight), std::string::npos);
+    EXPECT_EQ(frame, render(buffer, 24, 80));
+}
+
+TEST(RendererHighlightTest, TheStyleEndsBeforeTheClearToEndOfLine) {
+    const std::string frame = renderMarked(linesBuffer({"hello"}), std::nullopt, {range(0, 3, 0, 5)});
+    EXPECT_NE(frame.find(join({"hel", kHighlight, "lo", kReset, "\x1b[K"})), std::string::npos);
+}
+
+TEST(RendererHighlightTest, SeveralHighlightsOnOneLine) {
+    const std::string frame =
+        renderMarked(linesBuffer({"abcdef"}), std::nullopt, {range(0, 0, 0, 1), range(0, 3, 0, 5)});
+    EXPECT_NE(frame.find(join({kHighlight, "a", kReset, "bc", kHighlight, "de", kReset, "f"})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightSpanningLinesIsStyledOnEachLine) {
+    const std::string frame =
+        renderMarked(linesBuffer({"ab", "cd", "ef"}), std::nullopt, {range(0, 1, 2, 1)});
+    EXPECT_NE(frame.find(join({"a", kHighlight, "b", kReset, "\x1b[K\r\n", kHighlight, "cd", kReset,
+                               "\x1b[K\r\n", kHighlight, "e", kReset, "f"})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightPassingThroughAnEmptyLineNeedsNoStyleThere) {
+    const std::string frame =
+        renderMarked(linesBuffer({"ab", "", "cd"}), std::nullopt, {range(0, 1, 2, 1)});
+    EXPECT_NE(frame.find(join({"a", kHighlight, "b", kReset, "\x1b[K\r\n\x1b[K\r\n", kHighlight, "c",
+                               kReset, "d"})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightContinuesOnTheNextRowOfAWrappedLine) {
+    // Five columns: "abcde" on the first row, "fghij" on the second.
+    const std::string frame =
+        renderMarked(linesBuffer({"abcdefghij"}), std::nullopt, {range(0, 3, 0, 7)}, 3, 5);
+    EXPECT_NE(frame.find(join({"abc", kHighlight, "de", kReset, "\x1b[K\r\n", kHighlight, "fg", kReset,
+                               "hij"})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, WideCharactersAreStyledWhole) {
+    const std::string frame = renderMarked(linesBuffer({"日本語"}), std::nullopt, {range(0, 1, 0, 2)});
+    EXPECT_NE(frame.find(join({"日", kHighlight, "本", kReset, "語"})), std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightPartlyScrolledOutOfTheViewportShowsTheVisiblePart) {
+    // Unwrapped and five columns wide: the view has scrolled so that only "ghij" shows.
+    const std::string frame = renderMarked(linesBuffer({"abcdefghij"}), std::nullopt,
+                                           {range(0, 4, 0, 8)}, 2, 5, false);
+    EXPECT_NE(frame.find(join({kHighlight, "gh", kReset, "ij\x1b[K"})), std::string::npos);
+    EXPECT_EQ(frame.find("abcdef"), std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightEntirelyOutOfViewDrawsNothing) {
+    const std::string frame = renderMarked(linesBuffer({"abcdefghij"}), std::nullopt,
+                                           {range(0, 0, 0, 3)}, 2, 5, false);
+    EXPECT_EQ(frame.find(kHighlight), std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightsOnRowsAboveTheViewportDrawNothing) {
+    const TextBuffer buffer = linesBuffer({"a", "b", "c", "d", "e"});  // shows rows 3 and 4
+    const std::string frame = renderMarked(buffer, std::nullopt, {range(0, 0, 1, 1)}, 2, 80);
+    EXPECT_EQ(frame.find(kHighlight), std::string::npos);
+}
+
+TEST(RendererHighlightTest, OnlyTheRowsInTheViewportAreStyledWhenManyHighlightsExist) {
+    const TextBuffer buffer = linesBuffer({"a", "b", "c", "d", "e"});
+    const std::string frame = renderMarked(
+        buffer, std::nullopt, {range(0, 0, 0, 1), range(2, 0, 2, 1), range(4, 0, 4, 1)}, 2, 80);
+    // Rows 3 and 4 show: only the highlight on row 4 is drawn.
+    EXPECT_NE(frame.find(join({"d\x1b[K\r\n", kHighlight, "e", kReset})), std::string::npos);
+    EXPECT_EQ(frame.find(join({kHighlight, "a"})), std::string::npos);
+    EXPECT_EQ(frame.find(join({kHighlight, "c"})), std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightsDoNotMoveTheCursor) {
+    const TextBuffer buffer = linesBuffer({"hello"});
+    const std::string frame = renderMarked(buffer, std::nullopt, {range(0, 0, 0, 5)});
+    EXPECT_NE(frame.find("\x1b[1;6H\x1b[?25h"), std::string::npos);
+}
+
+TEST(RendererHighlightTest, SelectionOverHighlightHasItsOwnStyle) {
+    const std::string frame = renderMarked(linesBuffer({"hello"}), range(0, 0, 0, 5), {range(0, 1, 0, 3)});
+    EXPECT_NE(frame.find(join({kSelected, "h", kReset, kSelectedHighlight, "el", kReset, kSelected, "lo",
+                               kReset})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, SelectionPartlyOverAHighlightSwitchesStylesAtTheRightCharacters) {
+    // "abcde": a, b highlighted; c selected and highlighted; d, e selected.
+    const std::string frame =
+        renderMarked(linesBuffer({"abcde"}), range(0, 2, 0, 5), {range(0, 0, 0, 3)});
+    EXPECT_NE(frame.find(join({kHighlight, "ab", kReset, kSelectedHighlight, "c", kReset, kSelected, "de",
+                               kReset})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, HighlightPartlyInsideTheSelectionToTheRight) {
+    // "abcde": a, b selected; c, d selected and highlighted; e highlighted.
+    const std::string frame =
+        renderMarked(linesBuffer({"abcde"}), range(0, 0, 0, 4), {range(0, 2, 0, 5)});
+    EXPECT_NE(frame.find(join({kSelected, "ab", kReset, kSelectedHighlight, "cd", kReset, kHighlight, "e",
+                               kReset})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, SelectionInsideAHighlightReturnsToTheHighlightAfterwards) {
+    const std::string frame =
+        renderMarked(linesBuffer({"abcdef"}), range(0, 2, 0, 4), {range(0, 0, 0, 6)});
+    EXPECT_NE(frame.find(join({kHighlight, "ab", kReset, kSelectedHighlight, "cd", kReset, kHighlight, "ef",
+                               kReset})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, SelectionNextToAHighlightKeepsBothStylesApart) {
+    const std::string frame =
+        renderMarked(linesBuffer({"abcd"}), range(0, 0, 0, 2), {range(0, 2, 0, 4)});
+    EXPECT_NE(frame.find(join({kSelected, "ab", kReset, kHighlight, "cd", kReset})), std::string::npos);
+    EXPECT_EQ(frame.find(kSelectedHighlight), std::string::npos);
+}
+
+TEST(RendererHighlightTest, SelectionAcrossLinesOverAHighlightOnOneOfThem) {
+    const std::string frame =
+        renderMarked(linesBuffer({"ab", "cd"}), range(0, 0, 1, 2), {range(1, 0, 1, 1)});
+    EXPECT_NE(frame.find(join({kSelected, "ab", kReset, "\x1b[K\r\n", kSelectedHighlight, "c", kReset,
+                               kSelected, "d", kReset})),
+              std::string::npos);
+}
+
+TEST(RendererHighlightTest, PlainSelectionIsStillReverseVideo) {
+    const std::string frame = renderMarked(linesBuffer({"hello"}), range(0, 1, 0, 3), {});
+    EXPECT_NE(frame.find(join({"h", kSelected, "el", kReset, "lo"})), std::string::npos);
+}
+
+TEST(RendererHighlightTest, ThePlainHighlightAndSelectionLooksAreAllDifferent) {
+    const std::string plainHighlight = renderMarked(linesBuffer({"x"}), std::nullopt, {range(0, 0, 0, 1)});
+    const std::string plainSelection = renderMarked(linesBuffer({"x"}), range(0, 0, 0, 1), {});
+    const std::string both = renderMarked(linesBuffer({"x"}), range(0, 0, 0, 1), {range(0, 0, 0, 1)});
+    EXPECT_NE(plainHighlight, plainSelection);
+    EXPECT_NE(plainHighlight, both);
+    EXPECT_NE(plainSelection, both);
+}
+
+TEST_F(RendererSessionTest, HighlightedTextIsDrawnInTheEditor) {
+    type("hello");
+    press(bnote::KeyType::Home);
+    for (int i = 0; i < 3; ++i) press(bnote::KeyType::ShiftRight);
+    press(bnote::KeyType::Highlight);
+    press(bnote::KeyType::Escape);
+    EXPECT_NE(draw().find(join({kHighlight, "hel", kReset, "lo"})), std::string::npos);
+}
+
+TEST_F(RendererSessionTest, SelectedHighlightedTextIsDrawnWithTheOverlapStyle) {
+    type("hello");
+    press(bnote::KeyType::Home);
+    for (int i = 0; i < 3; ++i) press(bnote::KeyType::ShiftRight);
+    press(bnote::KeyType::Highlight);  // the selection stays
+    EXPECT_NE(draw().find(join({kSelectedHighlight, "hel", kReset, "lo"})), std::string::npos);
 }

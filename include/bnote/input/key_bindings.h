@@ -72,6 +72,7 @@ inline constexpr std::array kCsiKeys = {
     CsiBinding{'F', "1;2", KeyType::ShiftEnd},
     CsiBinding{'Z', "", KeyType::BackTab},       // Shift+Tab
     CsiBinding{'~', "12", KeyType::Save},         // F2
+    CsiBinding{'~', "14", KeyType::Highlight},    // F4
     CsiBinding{'~', "24", KeyType::SaveExternal}, // F12
 };
 
@@ -82,7 +83,8 @@ inline constexpr std::array kSs3Keys = {
     Ss3Binding{'D', KeyType::Left},
     Ss3Binding{'H', KeyType::Home},
     Ss3Binding{'F', KeyType::End},
-    Ss3Binding{'Q', KeyType::Save}, // F2
+    Ss3Binding{'Q', KeyType::Save},      // F2
+    Ss3Binding{'S', KeyType::Highlight}, // F4
 };
 
 } // namespace bnote::bindings

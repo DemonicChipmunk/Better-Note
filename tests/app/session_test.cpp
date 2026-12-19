@@ -11,10 +11,12 @@
 #include <set>
 #include <string>
 
+#include "bnote/render/renderer.h"
 #include "bnote/storage/document_file.h"
 #include "bnote/storage/document_store.h"
 #include "bnote/text/utf8.h"
 #include "../support/environment.h"
+#include "../support/ranges.h"
 
 namespace {
 
@@ -983,4 +985,399 @@ TEST_F(SessionTest, FindWorksInReadOnlySessions) {
     other.handle({KeyType::Char, U'm'});
     EXPECT_EQ(other.editor().selectedText(), "m");
     EXPECT_EQ(other.editor().text(), "find me");
+}
+
+// ---- highlights ----
+
+namespace {
+
+using bnote_test::Ranges;
+using bnote_test::range;
+
+const char* const kReadOnlyMessage = "Read-only: this file is open in another session.";
+const char* const kNeedsSelectionMessage = "Select text first (Shift+Arrows), then press F4.";
+const char* const kExternalMessage = "Highlights are only kept in bnote documents.";
+
+class SessionHighlightTest : public SessionTest {
+protected:
+    // Selects characters [from, to) of the current line.
+    void select(int from, int to) {
+        press(KeyType::Home);
+        for (int i = 0; i < from; ++i) press(KeyType::Right);
+        for (int i = from; i < to; ++i) press(KeyType::ShiftRight);
+    }
+    // Highlights characters [from, to) of the current line and clears the selection.
+    void highlight(int from, int to) {
+        select(from, to);
+        press(KeyType::Highlight);
+        press(KeyType::Escape);
+    }
+    const Ranges& highlights() const { return session.editor().highlights().ranges(); }
+    bool has(const std::vector<bnote::Shortcut>& list, const bnote::Shortcut& want) const {
+        return std::find(list.begin(), list.end(), want) != list.end();
+    }
+    // The highlights stored in the saved document `name`.
+    std::vector<bnote::StoredHighlight> storedHighlights(const std::string& name) {
+        std::optional<bnote::StoredDocument> doc = bnote::parseDocument(store.files[pathFor(name)]);
+        EXPECT_TRUE(doc.has_value());
+        return doc ? doc->highlights : std::vector<bnote::StoredHighlight>{};
+    }
+};
+
+}  // namespace
+
+TEST_F(SessionHighlightTest, HighlightKeyHighlightsTheSelection) {
+    type("hello world");
+    highlight(0, 5);
+    EXPECT_EQ(highlights(), (Ranges{range(0, 0, 0, 5)}));
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionHighlightTest, HighlightKeyOnAHighlightedSelectionRemovesIt) {
+    type("hello world");
+    highlight(0, 5);
+    highlight(0, 5);
+    EXPECT_TRUE(highlights().empty());
+}
+
+TEST_F(SessionHighlightTest, WithNothingSelectedItSaysWhatToDo) {
+    type("hello");
+    press(KeyType::Highlight);
+    EXPECT_EQ(session.message(), kNeedsSelectionMessage);
+    EXPECT_TRUE(highlights().empty());
+}
+
+TEST_F(SessionHighlightTest, HighlightingAnUnnamedDocumentIsAllowed) {
+    type("hello");
+    highlight(1, 3);
+    EXPECT_EQ(highlights(), (Ranges{range(0, 1, 0, 3)}));
+}
+
+TEST_F(SessionHighlightTest, HighlightingMakesTheDocumentUnsaved) {
+    type("hello");
+    saveAs("notes");
+    ASSERT_FALSE(session.hasUnsavedChanges());
+    highlight(0, 2);
+    EXPECT_TRUE(session.hasUnsavedChanges());
+    EXPECT_EQ(editorText(), "hello");
+}
+
+TEST_F(SessionHighlightTest, RemovingTheHighlightAgainRestoresTheSavedState) {
+    type("hello");
+    saveAs("notes");
+    highlight(0, 2);
+    highlight(0, 2);
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, ChangingWhichTextIsHighlightedIsAnUnsavedChange) {
+    type("hello");
+    highlight(0, 2);
+    saveAs("notes");
+    ASSERT_FALSE(session.hasUnsavedChanges());
+    highlight(0, 4);
+    EXPECT_TRUE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, MovingTheCursorOrSelectingDoesNotMakeTheDocumentUnsaved) {
+    type("hello");
+    highlight(0, 2);
+    saveAs("notes");
+    select(0, 3);
+    press(KeyType::Escape);
+    press(KeyType::End);
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, TheStatusRowShowsTheUnsavedMarkAfterHighlighting) {
+    type("hello");
+    saveAs("notes");
+    highlight(0, 2);
+    const std::string frame = bnote::renderSession(session, {10, 60});
+    EXPECT_NE(frame.find("notes.bnote *"), std::string::npos);
+}
+
+TEST_F(SessionHighlightTest, ANamedDocumentAutosavesAHighlightChange) {
+    type("hello");
+    saveAs("notes");
+    const int writes = store.writes;
+    now = 2000;
+    highlight(0, 2);
+    now = 2009;
+    session.tick();
+    EXPECT_EQ(store.writes, writes);
+    now = 2010;
+    session.tick();
+    EXPECT_EQ(store.writes, writes + 1);
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(storedHighlights("notes"),
+              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 2}}));
+}
+
+TEST_F(SessionHighlightTest, SavingOnlyAHighlightChangeAddsNoVersion) {
+    type("hello");
+    saveAs("notes");
+    ASSERT_EQ(session.history().size(), 1u);
+    highlight(0, 2);
+    press(KeyType::Save);
+    EXPECT_EQ(session.history().size(), 1u);
+    EXPECT_EQ(session.message(), "Saved");
+}
+
+TEST_F(SessionHighlightTest, SavingWritesTheHighlightsIntoTheDocument) {
+    type("hello world");
+    highlight(6, 11);
+    saveAs("notes");
+    EXPECT_EQ(storedHighlights("notes"),
+              (std::vector<bnote::StoredHighlight>{{0, 6, 0, 11}}));
+}
+
+TEST_F(SessionHighlightTest, SavingAfterRemovingEveryHighlightWritesNone) {
+    type("hello");
+    highlight(0, 2);
+    saveAs("notes");
+    highlight(0, 2);
+    press(KeyType::Save);
+    EXPECT_TRUE(storedHighlights("notes").empty());
+    EXPECT_EQ(store.files[pathFor("notes")].find("HIGHLIGHTS"), std::string::npos);
+}
+
+TEST_F(SessionHighlightTest, ReopeningADocumentRestoresItsHighlights) {
+    type("hello world");
+    highlight(6, 11);
+    saveAs("notes");
+
+    Session other{store, [this] { return now; }, kDefaultDir};
+    other.openDocument(pathFor("notes"));
+    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(0, 6, 0, 11)}));
+    EXPECT_FALSE(other.hasUnsavedChanges());
+    EXPECT_EQ(other.editor().text(), "hello world");
+}
+
+TEST_F(SessionHighlightTest, HighlightsThatFollowedEditsAreSavedWhereTheTextMoved) {
+    type("hello world");
+    highlight(6, 11);
+    press(KeyType::Home);
+    type("ab");
+    press(KeyType::Enter);
+    saveAs("notes");
+
+    Session other{store, [this] { return now; }, kDefaultDir};
+    other.openDocument(pathFor("notes"));
+    EXPECT_EQ(other.editor().text(), "ab\nhello world");
+    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(1, 6, 1, 11)}));
+}
+
+TEST_F(SessionHighlightTest, HighlightsOnSeveralLinesRoundTrip) {
+    type("one");
+    press(KeyType::Enter);
+    type("two");
+    press(KeyType::Enter);
+    type("three");
+    press(KeyType::Up);
+    press(KeyType::Up);
+    press(KeyType::Home);
+    press(KeyType::ShiftDown);
+    press(KeyType::ShiftDown);
+    press(KeyType::ShiftRight);
+    press(KeyType::Highlight);
+    saveAs("notes");
+
+    Session other{store, [this] { return now; }, kDefaultDir};
+    other.openDocument(pathFor("notes"));
+    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(0, 0, 2, 1)}));
+}
+
+TEST_F(SessionHighlightTest, OpeningADocumentCutsStoredHighlightsToFitItsText) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hi", {}, {{0, 0, 5, 9}, {7, 0, 8, 1}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_EQ(highlights(), (Ranges{range(0, 0, 0, 2)}));
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, OpeningAnotherFileDropsTheEarlierHighlights) {
+    type("hello");
+    highlight(0, 3);
+    saveAs("notes");
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    EXPECT_TRUE(highlights().empty());
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, RevertKeepsTheHighlightsCutToTheRestoredText) {
+    type("hello");
+    saveAs("notes");
+    type(" world");
+    press(KeyType::Save);
+    highlight(3, 8);  // "lo wo"
+    press(KeyType::Save);
+    ASSERT_EQ(session.history().size(), 2u);
+
+    press(KeyType::History);
+    press(KeyType::Down);
+    press(KeyType::Char, U'r');
+    EXPECT_EQ(editorText(), "hello");
+    EXPECT_EQ(highlights(), (Ranges{range(0, 3, 0, 5)}));
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(storedHighlights("notes"),
+              (std::vector<bnote::StoredHighlight>{{0, 3, 0, 5}}));
+}
+
+TEST_F(SessionHighlightTest, RevertDropsAHighlightThatNoLongerHasAnyText) {
+    type("hello");
+    saveAs("notes");
+    type(" world");
+    press(KeyType::Save);
+    highlight(6, 11);  // "world"
+    press(KeyType::Save);
+
+    press(KeyType::History);
+    press(KeyType::Down);
+    press(KeyType::Char, U'r');
+    EXPECT_EQ(editorText(), "hello");
+    EXPECT_TRUE(highlights().empty());
+    EXPECT_TRUE(storedHighlights("notes").empty());
+}
+
+TEST_F(SessionHighlightTest, HighlightsAreNotPartOfTheVersionHistory) {
+    type("hello");
+    saveAs("notes");
+    highlight(0, 2);
+    press(KeyType::Save);
+    press(KeyType::History);
+    EXPECT_EQ(session.mode(), SessionMode::History);
+    EXPECT_EQ(session.history().at(0).text, "hello");
+}
+
+TEST_F(SessionHighlightTest, ClosingTheConsoleSavesAHighlightChange) {
+    type("hello");
+    saveAs("notes");
+    highlight(1, 4);
+    session.saveOnClose();
+    EXPECT_EQ(storedHighlights("notes"),
+              (std::vector<bnote::StoredHighlight>{{0, 1, 0, 4}}));
+}
+
+TEST_F(SessionHighlightTest, QuittingWithOnlyAHighlightChangeWarnsFirst) {
+    type("hello");
+    saveAs("notes");
+    highlight(1, 4);
+    press(KeyType::Quit);
+    EXPECT_FALSE(session.quitRequested());
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(storedHighlights("notes"),
+              (std::vector<bnote::StoredHighlight>{{0, 1, 0, 4}}));
+}
+
+TEST_F(SessionHighlightTest, ADocumentOpenInAnotherSessionRefusesToHighlight) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    ASSERT_TRUE(other.readOnly());
+
+    other.handle({KeyType::ShiftLeft, U'\0'});
+    other.handle({KeyType::Highlight, U'\0'});
+    EXPECT_EQ(other.message(), kReadOnlyMessage);
+    EXPECT_TRUE(other.editor().highlights().empty());
+    EXPECT_FALSE(other.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, ReadOnlyDocumentsStillShowTheirHighlights) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}, {{0, 1, 0, 3}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    EXPECT_TRUE(other.readOnly());
+    EXPECT_EQ(other.editor().highlights().ranges(), (Ranges{range(0, 1, 0, 3)}));
+}
+
+TEST_F(SessionHighlightTest, APlainTextFileRefusesToHighlight) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    press(KeyType::ShiftLeft);
+    press(KeyType::Highlight);
+    EXPECT_EQ(session.message(), kExternalMessage);
+    EXPECT_TRUE(highlights().empty());
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, TheRefusalForPlainTextComesBeforeTheNeedForASelection) {
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    press(KeyType::Highlight);
+    EXPECT_EQ(session.message(), kExternalMessage);
+}
+
+TEST_F(SessionHighlightTest, APlainTextCopyContainsOnlyTheText) {
+    type("hello");
+    highlight(0, 3);
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Enter);
+    ASSERT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(store.files["C:\\work\\out.txt"], "hello");
+    // Highlights cannot be kept in a plain text file, so they are not a reason to warn about exiting.
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, ACopyOfANamedDocumentLeavesItsHighlightsAlone) {
+    type("hello");
+    saveAs("notes");
+    highlight(0, 3);
+    press(KeyType::Save);
+    press(KeyType::SaveExternal);
+    type("out.txt");
+    press(KeyType::Enter);
+    EXPECT_EQ(store.files["C:\\work\\out.txt"], "hello");
+    EXPECT_EQ(highlights(), (Ranges{range(0, 0, 0, 3)}));
+    EXPECT_EQ(storedHighlights("notes"),
+              (std::vector<bnote::StoredHighlight>{{0, 0, 0, 3}}));
+}
+
+TEST_F(SessionHighlightTest, HighlightingWorksWhileEditingAfterAFailedSave) {
+    type("hello");
+    saveAs("notes");
+    store.failWrites = true;
+    highlight(0, 2);
+    press(KeyType::Save);
+    EXPECT_NE(session.message().find("Could not save"), std::string::npos);
+    EXPECT_TRUE(session.hasUnsavedChanges());
+    store.failWrites = false;
+    press(KeyType::Save);
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionHighlightTest, TheShortcutBarOffersF4OnlyWithASelection) {
+    type("hello");
+    EXPECT_FALSE(has(session.shortcuts(), {"F4", "Highlight"}));
+    press(KeyType::ShiftLeft);
+    EXPECT_TRUE(has(session.shortcuts(), {"F4", "Highlight"}));
+    press(KeyType::Escape);
+    EXPECT_FALSE(has(session.shortcuts(), {"F4", "Highlight"}));
+}
+
+TEST_F(SessionHighlightTest, TheShortcutBarDoesNotOfferF4WhenHighlightingIsRefused) {
+    store.files[pathFor("notes")] = bnote::serializeDocument({"hello", {}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    other.handle({KeyType::ShiftLeft, U'\0'});
+    EXPECT_FALSE(has(other.shortcuts(), {"F4", "Highlight"}));
+
+    store.files["C:\\work\\a.txt"] = "plain";
+    ASSERT_TRUE(session.openDocument("C:\\work\\a.txt"));
+    press(KeyType::ShiftLeft);
+    EXPECT_FALSE(has(session.shortcuts(), {"F4", "Highlight"}));
+}
+
+TEST_F(SessionHighlightTest, EditingAroundHighlightsKeepsThemAttachedToTheirText) {
+    type("hello world");
+    highlight(6, 11);
+    press(KeyType::Home);
+    for (int i = 0; i < 5; ++i) press(KeyType::Right);
+    press(KeyType::Enter);  // "hello" / " world"
+    EXPECT_EQ(highlights(), (Ranges{range(1, 1, 1, 6)}));
 }

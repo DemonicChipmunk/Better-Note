@@ -33,6 +33,7 @@ enum class KeyType {
     ShiftWordRight,
     Tab,        // indent: spaces to the next tab stop, or the selected lines
     BackTab,    // Shift+Tab: remove indentation from the current or selected lines
+    Highlight,  // F4: highlight the selected text, or remove its highlight
     Unknown,
 };
 

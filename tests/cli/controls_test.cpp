@@ -42,3 +42,16 @@ TEST(ControlsTest, EntriesAreAlignedWithinASection) {
     const std::string expectedStart = "  Printable keys" + std::string(widest - std::string("Printable keys").size() + 2, ' ') + "Insert text";
     EXPECT_NE(text.find(expectedStart), std::string::npos);
 }
+
+TEST(ControlsTest, EditingListsTheHighlightKey) {
+    const auto& editing = bnote::controlSections().front();
+    ASSERT_EQ(editing.title, "Editing");
+    bool listed = false;
+    for (const auto& entry : editing.entries) {
+        if (entry.keys == "F4") {
+            listed = true;
+            EXPECT_NE(entry.action.find("ighlight"), std::string::npos);
+        }
+    }
+    EXPECT_TRUE(listed);
+}

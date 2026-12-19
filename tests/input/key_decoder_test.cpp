@@ -164,6 +164,10 @@ TEST(KeyDecoderTest, F2DecodesToSave) {
     EXPECT_EQ(decodeAll("\x1b[12~"), std::vector<KeyEvent>{KeyEvent{KeyType::Save}});
 }
 
+TEST(KeyDecoderTest, F4DecodesToHighlight) {
+    EXPECT_EQ(decodeAll("\x1b[14~"), std::vector<KeyEvent>{KeyEvent{KeyType::Highlight}});
+}
+
 TEST(KeyDecoderTest, F12DecodesToSaveExternal) {
     EXPECT_EQ(decodeAll("\x1b[24~"), std::vector<KeyEvent>{KeyEvent{KeyType::SaveExternal}});
 }
@@ -335,6 +339,7 @@ TEST(KeyDecoderBindingsTest, CsiBackTabAndFunctionKeys) {
     expectAll({
         {"\x1b[Z", KeyEvent{KeyType::BackTab}},
         {"\x1b[12~", KeyEvent{KeyType::Save}},          // F2
+        {"\x1b[14~", KeyEvent{KeyType::Highlight}},     // F4
         {"\x1b[24~", KeyEvent{KeyType::SaveExternal}},  // F12
     });
 }
@@ -343,7 +348,7 @@ TEST(KeyDecoderBindingsTest, CsiBackTabAndTildeWithUnboundParametersAreUnknown) 
     for (const char* params : {"1;2", "1", "2"}) {
         expectDecodesTo(csi(params, 'Z'), KeyEvent{KeyType::Unknown});
     }
-    for (const char* params : {"", "1", "2", "3", "5", "6", "11", "13", "120", "124", "1;2", "12;2"}) {
+    for (const char* params : {"", "1", "2", "3", "5", "6", "11", "13", "120", "124", "1;2", "12;2", "14;2"}) {
         expectDecodesTo(csi(params, '~'), KeyEvent{KeyType::Unknown});
     }
 }
@@ -377,7 +382,8 @@ TEST(KeyDecoderSs3Test, SupportedKeysDecode) {
         {"\x1bOD", KeyEvent{KeyType::Left}},
         {"\x1bOH", KeyEvent{KeyType::Home}},
         {"\x1bOF", KeyEvent{KeyType::End}},
-        {"\x1bOQ", KeyEvent{KeyType::Save}},  // F2
+        {"\x1bOQ", KeyEvent{KeyType::Save}},       // F2
+        {"\x1bOS", KeyEvent{KeyType::Highlight}},  // F4
     });
 }
 
@@ -395,9 +401,13 @@ TEST(KeyDecoderSs3Test, F2MatchesItsCsiForm) {
     EXPECT_EQ(decodeAll("\x1bOQ"), decodeAll("\x1b[12~"));
 }
 
+TEST(KeyDecoderSs3Test, F4MatchesItsCsiForm) {
+    EXPECT_EQ(decodeAll("\x1bOS"), decodeAll("\x1b[14~"));
+}
+
 TEST(KeyDecoderSs3Test, UnboundFinalIsUnknownAndDecoderRecovers) {
-    // F1/F3/F4 and the keypad keys are not bound; they must not leak text into the document.
-    for (char final : {'P', 'R', 'S', 'M', 'j', 'z', 'O', '[', '1', '2', ';', ' ', '~'}) {
+    // F1/F3 and the keypad keys are not bound; they must not leak text into the document.
+    for (char final : {'P', 'R', 'M', 'j', 'z', 'O', '[', '1', '2', ';', ' ', '~'}) {
         expectDecodesTo(ss3(final), KeyEvent{KeyType::Unknown});
     }
 }

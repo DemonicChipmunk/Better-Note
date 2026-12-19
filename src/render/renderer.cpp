@@ -15,6 +15,66 @@ constexpr const char* kGreen = "\x1b[32m";
 constexpr const char* kRed = "\x1b[31m";
 constexpr const char* kReset = "\x1b[0m";
 
+// How a character of the document is drawn. Text that is selected and highlighted gets a look
+// of its own, so all three can be told apart.
+enum class CellStyle { Plain, Highlight, Selection, SelectedHighlight };
+
+constexpr const char* kHighlightStyle = "\x1b[30;43m";          // black on yellow
+constexpr const char* kSelectionStyle = "\x1b[7m";              // reverse video
+constexpr const char* kSelectedHighlightStyle = "\x1b[30;46m";  // black on cyan
+
+const char* escapeFor(CellStyle style) {
+    switch (style) {
+    case CellStyle::Highlight:         return kHighlightStyle;
+    case CellStyle::Selection:         return kSelectionStyle;
+    case CellStyle::SelectedHighlight: return kSelectedHighlightStyle;
+    case CellStyle::Plain:             break;
+    }
+    return kReset;
+}
+
+CellStyle styleOf(bool selected, bool highlighted) {
+    if (selected) return highlighted ? CellStyle::SelectedHighlight : CellStyle::Selection;
+    return highlighted ? CellStyle::Highlight : CellStyle::Plain;
+}
+
+// A stretch of characters in one visual row, as indices into the row's text: [from, to).
+struct CharSpan {
+    std::size_t from = 0;
+    std::size_t to = 0;
+
+    bool empty() const { return from >= to; }
+    bool contains(std::size_t index) const { return index >= from && index < to; }
+};
+
+// The characters of `row` (which has `length` characters) that `range` covers.
+CharSpan coveredIn(const BufferRange& range, const VisualRow& row, std::size_t length) {
+    if (row.bufferRow < range.start.row || row.bufferRow > range.end.row) return {};
+    const std::size_t from = row.bufferRow == range.start.row ? range.start.col : 0;
+    const std::size_t to = row.bufferRow == range.end.row ? range.end.col : row.startCol + length;
+    const std::size_t lo = std::max(from, row.startCol);
+    const std::size_t hi = std::min(to, row.startCol + length);
+    if (lo >= hi) return {};
+    return {lo - row.startCol, hi - row.startCol};
+}
+
+// The parts of `row` that the highlights cover, in order. The highlights are sorted and do
+// not overlap, so a binary search skips the ones above the row, and the loop stops at the
+// first one below it.
+std::vector<CharSpan> highlightsIn(const std::vector<BufferRange>& highlights, const VisualRow& row,
+                                   std::size_t length) {
+    std::vector<CharSpan> spans;
+    auto it = std::lower_bound(highlights.begin(), highlights.end(), row.bufferRow,
+                               [](const BufferRange& range, std::size_t bufferRow) {
+                                   return range.end.row < bufferRow;
+                               });
+    for (; it != highlights.end() && it->start.row <= row.bufferRow; ++it) {
+        const CharSpan span = coveredIn(*it, row, length);
+        if (!span.empty()) spans.push_back(span);
+    }
+    return spans;
+}
+
 // The text cut to `width` columns and padded with spaces to exactly that width.
 std::string padded(const std::string& text, std::size_t width) {
     std::string cell = displaySlice(text, 0, width);
@@ -158,40 +218,47 @@ std::string renderHistory(const Session& session, std::size_t height, std::size_
     return out;
 }
 
-} // namespace
-
-// The part of one visual row inside the viewport's columns, with the characters at
-// [selFrom, selTo) (indices into the row's text) drawn in reverse video.
+// The part of one visual row inside the viewport's columns, with the characters in `selection`
+// and in `highlights` (indices into the row's text, in order) drawn in their styles.
 std::string drawRowSlice(const std::string& text, std::size_t fromCell, std::size_t maxCells,
-                         std::size_t selFrom, std::size_t selTo) {
-    constexpr const char* kReverse = "\x1b[7m";
-    constexpr const char* kPlain = "\x1b[0m";
+                         const CharSpan& selection, const std::vector<CharSpan>& highlights) {
     const std::size_t toCell = fromCell + maxCells;
     std::string out;
-    bool reversed = false;
+    CellStyle current = CellStyle::Plain;
     std::size_t cell = 0;
     std::size_t index = 0;
+    std::size_t nextHighlight = 0;
     for (char32_t cp : toCodePoints(text)) {
         const auto width = static_cast<std::size_t>(codePointWidth(cp));
         if (cell >= toCell) break;
         // Same rule as displaySlice: only characters that lie entirely inside the range are drawn.
         if (cell >= fromCell && cell + width <= toCell) {
-            const bool selected = index >= selFrom && index < selTo;
-            if (selected != reversed) {
-                out += selected ? kReverse : kPlain;
-                reversed = selected;
+            while (nextHighlight < highlights.size() && highlights[nextHighlight].to <= index) {
+                ++nextHighlight;
+            }
+            const bool highlighted =
+                nextHighlight < highlights.size() && highlights[nextHighlight].contains(index);
+            const CellStyle wanted = styleOf(selection.contains(index), highlighted);
+            if (wanted != current) {
+                // Each style starts from a clean slate: reverse video would otherwise linger.
+                if (current != CellStyle::Plain) out += kReset;
+                if (wanted != CellStyle::Plain) out += escapeFor(wanted);
+                current = wanted;
             }
             out += encodeUtf8(cp);
         }
         cell += width;
         ++index;
     }
-    if (reversed) out += kPlain;
+    if (current != CellStyle::Plain) out += kReset;
     return out;
 }
 
+} // namespace
+
 std::string renderFrame(const Layout& layout, const Viewport& viewport,
-                        const std::optional<BufferRange>& selection) {
+                        const std::optional<BufferRange>& selection,
+                        const std::vector<BufferRange>& highlights) {
     // Hide the cursor while drawing, redraw from the top-left, then show it at the editing position.
     std::string frame = "\x1b[?25l\x1b[H";
 
@@ -203,26 +270,14 @@ std::string renderFrame(const Layout& layout, const Viewport& viewport,
         const std::size_t rowIndex = viewport.top() + screenRow;
         if (rowIndex < rows.size()) {
             const VisualRow& row = rows[rowIndex];
-            // Work out which characters of this row the selection covers.
-            std::size_t selFrom = 0;
-            std::size_t selTo = 0;
-            if (selection && row.bufferRow >= selection->start.row && row.bufferRow <= selection->end.row) {
-                const std::size_t length = codePointCount(row.text);
-                const std::size_t from = row.bufferRow == selection->start.row ? selection->start.col : 0;
-                const std::size_t to = row.bufferRow == selection->end.row
-                                           ? selection->end.col
-                                           : row.startCol + length;
-                const std::size_t lo = std::max(from, row.startCol);
-                const std::size_t hi = std::min(to, row.startCol + length);
-                if (lo < hi) {
-                    selFrom = lo - row.startCol;
-                    selTo = hi - row.startCol;
-                }
-            }
-            if (selFrom < selTo) {
-                frame += drawRowSlice(row.text, viewport.left(), viewport.width(), selFrom, selTo);
-            } else {
+            // Work out which characters of this row are selected and which are highlighted.
+            const std::size_t length = codePointCount(row.text);
+            const CharSpan selected = selection ? coveredIn(*selection, row, length) : CharSpan{};
+            const std::vector<CharSpan> marked = highlightsIn(highlights, row, length);
+            if (selected.empty() && marked.empty()) {
                 frame += displaySlice(row.text, viewport.left(), viewport.width());
+            } else {
+                frame += drawRowSlice(row.text, viewport.left(), viewport.width(), selected, marked);
             }
         }
         frame += "\x1b[K"; // clear any leftover characters from a previous frame
@@ -262,7 +317,7 @@ std::string renderSession(const Session& session, ScreenSize screen) {
     viewport.setSize(editorRows, screen.cols);
     const CursorPosition cursor = layout.cursor();
     viewport.scrollTo(cursor.visualRow, editor.wrapping() ? 0 : cursor.column);
-    frame = renderFrame(layout, viewport, editor.selectionRange());
+    frame = renderFrame(layout, viewport, editor.selectionRange(), editor.highlights().ranges());
 
     // renderFrame ends with "<clear>\x1b[row;colH\x1b[?25h". Put the status row in
     // before the cursor placement, then restore the cursor.

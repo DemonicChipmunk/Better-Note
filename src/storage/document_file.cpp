@@ -1,6 +1,7 @@
 #include "bnote/storage/document_file.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -62,6 +63,35 @@ private:
     std::size_t pos_ = 0;
 };
 
+// One highlight per line: "startRow startCol endRow endCol".
+std::string serializeHighlights(const std::vector<StoredHighlight>& highlights) {
+    std::string out = "HIGHLIGHTS " + std::to_string(highlights.size()) + "\n";
+    for (const StoredHighlight& h : highlights) {
+        out += std::to_string(h.startRow) + " " + std::to_string(h.startCol) + " " +
+               std::to_string(h.endRow) + " " + std::to_string(h.endCol) + "\n";
+    }
+    return out;
+}
+
+// Reads the block written by serializeHighlights. Positions must be non-negative and each
+// highlight must cover at least one character.
+bool parseHighlights(Reader& r, std::vector<StoredHighlight>& out) {
+    std::int64_t count = 0;
+    if (!r.literal("HIGHLIGHTS ") || !r.integer('\n', count) || count < 0) return false;
+    for (std::int64_t i = 0; i < count; ++i) {
+        StoredHighlight h{};
+        if (!r.integer(' ', h.startRow) || !r.integer(' ', h.startCol) ||
+            !r.integer(' ', h.endRow) || !r.integer('\n', h.endCol)) {
+            return false;
+        }
+        const bool negative = h.startRow < 0 || h.startCol < 0 || h.endRow < 0 || h.endCol < 0;
+        const bool coversText = h.startRow < h.endRow || (h.startRow == h.endRow && h.startCol < h.endCol);
+        if (negative || !coversText) return false;
+        out.push_back(h);
+    }
+    return true;
+}
+
 }  // namespace
 
 std::string serializeDocument(const StoredDocument& doc) {
@@ -75,6 +105,8 @@ std::string serializeDocument(const StoredDocument& doc) {
                std::to_string(v.text.size()) + "\n";
         out += v.text;
     }
+    // Written only when there are highlights, so other documents are stored as they always were.
+    if (!doc.highlights.empty()) out += serializeHighlights(doc.highlights);
     return out;
 }
 
@@ -100,6 +132,7 @@ std::optional<StoredDocument> parseDocument(const std::string& bytes) {
         v.unixSeconds = seconds;
         doc.versions.push_back(std::move(v));
     }
+    if (!r.atEnd() && !parseHighlights(r, doc.highlights)) return std::nullopt;
     if (!r.atEnd()) return std::nullopt;
     return doc;
 }

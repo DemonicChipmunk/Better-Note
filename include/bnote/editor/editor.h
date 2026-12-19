@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "bnote/editor/highlights.h"
 #include "bnote/editor/layout.h"
 #include "bnote/editor/text_buffer.h"
 #include "bnote/editor/viewport.h"
@@ -44,6 +46,14 @@ public:
     // The selected text, lines joined with '\n'. Empty when nothing is selected.
     std::string selectedText() const;
 
+    // Highlights the selection, or removes the highlight if all of it is already highlighted.
+    // Returns false, changing nothing, when nothing is selected. The selection stays.
+    bool toggleHighlight();
+    // Replaces the highlights, cut to fit the document. Call after setText: setText clears them.
+    void setHighlights(std::vector<BufferRange> ranges);
+    // The highlighted ranges. They move with the text as it is edited.
+    const Highlights& highlights() const { return highlights_; }
+
     bool running() const { return running_; }
     bool wrapping() const { return wrap_; }
     const TextBuffer& buffer() const { return buffer_; }
@@ -59,8 +69,13 @@ private:
     // Indents or outdents rows first..last (inclusive) by one tab stop.
     void shiftLines(std::size_t first, std::size_t last, bool indentLines);
     void updateView();
+    // Edits at the cursor. Each one also tells the highlights, so they keep following their text.
+    void insertCodePoint(char32_t codePoint);
+    void insertNewline();
+    void deleteBackward();  // Backspace without a selection
 
     TextBuffer buffer_;
+    Highlights highlights_;
     Viewport viewport_{1, 80};
     bool wrap_ = true;
     bool running_ = true;

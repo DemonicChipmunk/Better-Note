@@ -31,6 +31,7 @@ irm https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
 | Ctrl+R         | Open version history: Tab moves between the version list and the text, Up/Down select a version or scroll the text, `r` reverts, `t` switches between the changes and the whole version, Esc closes |
 | Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |
+| F4             | Highlight the selected text, or remove its highlight if all of it is already highlighted |
 | Esc            | Cancel a prompt, close version history, or clear the selection |
 | Ctrl+Q         | Quit (with unsaved changes, press it twice) |
 
@@ -46,6 +47,20 @@ stays on one row, and the view scrolls sideways to follow the cursor.
 Text is stored and saved as UTF-8, so accented letters, CJK characters, and
 emoji can be typed. The cursor moves one character at a time, and wide
 characters take two terminal columns. Glyph support depends on the console font.
+
+## Highlights
+
+Select text with Shift+Arrows and press F4 to highlight it. Highlights stay on their
+text as you edit, and they are saved with the document, so they are there when you open
+it again. Pressing F4 on a selection that is already highlighted removes the highlight.
+
+A selection, a highlight, and a selection over a highlight each look different: the
+selection is reverse video, the highlight is black on yellow, and selected highlighted
+text is black on cyan.
+
+Highlights belong to bnote documents. A plain text file opened with `--open`, or a plain-text
+copy saved with F12, has nowhere to keep them. Version history does not include highlights:
+reverting keeps the current highlights, cut to fit the older text.
 
 ## Saving
 

@@ -141,6 +141,9 @@ private:
     void copySelection();
     void saveAndExit();
     bool dirty() const;
+    // True when highlights can be saved with this document (not when it is a plain text file).
+    bool keepsHighlights() const;
+    void toggleHighlight();  // F4
 
     // Saves to the chosen target. Returns false (and sets the message) on failure.
     bool save();
@@ -171,6 +174,7 @@ private:
     std::string externalPath_;  // empty until a file is chosen
     std::string pendingOverwrite_;  // existing external path awaiting a second confirm
     std::string savedText_;     // text as of the last successful save
+    std::vector<BufferRange> savedHighlights_;  // highlights as of the last successful save
     std::string recoveryPath_;  // empty when no recovery file is set
     std::vector<RecoveryItem> recovery_;  // pending items, the one offered first
     std::vector<OpenChoice> choices_;     // files offered by the open picker

@@ -48,6 +48,27 @@ std::vector<std::string> splitLines(const std::string& text) {
     return lines;
 }
 
+// The highlights as they are written in a document file, and back.
+std::vector<StoredHighlight> toStored(const std::vector<BufferRange>& ranges) {
+    std::vector<StoredHighlight> stored;
+    stored.reserve(ranges.size());
+    for (const BufferRange& r : ranges) {
+        stored.push_back({static_cast<std::int64_t>(r.start.row), static_cast<std::int64_t>(r.start.col),
+                          static_cast<std::int64_t>(r.end.row), static_cast<std::int64_t>(r.end.col)});
+    }
+    return stored;
+}
+
+std::vector<BufferRange> fromStored(const std::vector<StoredHighlight>& stored) {
+    std::vector<BufferRange> ranges;
+    ranges.reserve(stored.size());
+    for (const StoredHighlight& h : stored) {
+        ranges.push_back({{static_cast<std::size_t>(h.startRow), static_cast<std::size_t>(h.startCol)},
+                          {static_cast<std::size_t>(h.endRow), static_cast<std::size_t>(h.endCol)}});
+    }
+    return ranges;
+}
+
 // True if `path` ends in ".bnote", ignoring ASCII case.
 bool hasInternalExtension(const std::string& path) {
     const std::string ext = ".bnote";
@@ -129,6 +150,7 @@ std::vector<Shortcut> Session::shortcuts() const {
             {"Shift+Arrows", "Select"},
         });
         if (editor_.hasSelection()) {
+            if (!readOnly_ && keepsHighlights()) keys.push_back({"F4", "Highlight"});
             keys.push_back({"Ctrl+C", "Copy"});
             keys.push_back({"Esc", "Clear selection"});
         } else {
@@ -199,7 +221,8 @@ void Session::tick() {
 void Session::handleEditing(const KeyEvent& event) {
     const bool changesText = event.type == KeyType::Char || event.type == KeyType::Enter ||
                              event.type == KeyType::Backspace || event.type == KeyType::Save ||
-                             event.type == KeyType::Tab || event.type == KeyType::BackTab;
+                             event.type == KeyType::Tab || event.type == KeyType::BackTab ||
+                             event.type == KeyType::Highlight;
     if (readOnly_ && changesText) {
         message_ = "Read-only: this file is open in another session.";
         return;
@@ -242,6 +265,9 @@ void Session::handleEditing(const KeyEvent& event) {
         } else {
             requestExit();
         }
+        return;
+    case KeyType::Highlight:
+        toggleHighlight();
         return;
     case KeyType::Char:
     case KeyType::Enter:
@@ -301,10 +327,12 @@ bool Session::openDocument(const std::string& path) {
         }
         acquireLock(path);
         editor_.setText(doc->current);
+        editor_.setHighlights(fromStored(doc->highlights));
         history_ = VersionHistory(doc->versions);
         internalPath_ = path;
         externalPath_.clear();
         savedText_ = doc->current;
+        savedHighlights_ = editor_.highlights().ranges();
     } else {
         acquireLock(path);
         editor_.setText(bytes);
@@ -312,6 +340,7 @@ bool Session::openDocument(const std::string& path) {
         internalPath_.clear();
         externalPath_ = path;
         savedText_ = bytes;
+        savedHighlights_.clear();
     }
     selection_ = 0;
     pendingOverwrite_.clear();
@@ -703,7 +732,25 @@ void Session::quit() {
     quit_ = true;
 }
 
-bool Session::dirty() const { return editor_.text() != savedText_; }
+bool Session::dirty() const {
+    if (editor_.text() != savedText_) return true;
+    return keepsHighlights() && editor_.highlights().ranges() != savedHighlights_;
+}
+
+// A plain text file has nowhere to put highlights; every other document does.
+bool Session::keepsHighlights() const { return !internalPath_.empty() || externalPath_.empty(); }
+
+void Session::toggleHighlight() {
+    if (!keepsHighlights()) {
+        message_ = "Highlights are only kept in bnote documents.";
+        return;
+    }
+    if (!editor_.toggleHighlight()) {
+        message_ = "Select text first (Shift+Arrows), then press F4.";
+        return;
+    }
+    if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+}
 
 bool Session::save() {
     if (!internalPath_.empty()) return saveInternal(internalPath_);
@@ -716,12 +763,14 @@ bool Session::saveInternal(const std::string& path) {
     if (next.size() == 0 || next.at(next.size() - 1).text != text) {
         next.record(text, clock_());
     }
-    if (!store_.write(path, serializeDocument(StoredDocument{text, next.versions()}))) {
+    const std::vector<BufferRange>& highlights = editor_.highlights().ranges();
+    if (!store_.write(path, serializeDocument(StoredDocument{text, next.versions(), toStored(highlights)}))) {
         message_ = "Could not save: writing the file failed.";
         return false;
     }
     history_ = std::move(next);
     savedText_ = text;
+    savedHighlights_ = highlights;
     autosave_.noteSaved();
     rememberRecent(path);
     message_ = "Saved";
@@ -752,13 +801,19 @@ void Session::revertSelected() {
     if (next.at(next.size() - 1).text != current) next.record(current, now);
     next.revertTo(selection_, now);
 
-    if (!store_.write(internalPath_, serializeDocument(StoredDocument{restored, next.versions()}))) {
+    // Versions hold no highlights. The current ones stay, cut to fit the restored text.
+    const std::vector<BufferRange> kept = Highlights::fitted(editor_.highlights().ranges(), splitLines(restored));
+
+    if (!store_.write(internalPath_,
+                      serializeDocument(StoredDocument{restored, next.versions(), toStored(kept)}))) {
         message_ = "Could not save: writing the file failed.";
         return;
     }
     history_ = std::move(next);
     editor_.setText(restored);
+    editor_.setHighlights(kept);
     savedText_ = restored;
+    savedHighlights_ = kept;
     autosave_.noteSaved();
     mode_ = SessionMode::Editing;
     message_ = "Reverted to version " + std::to_string(selection_ + 1);

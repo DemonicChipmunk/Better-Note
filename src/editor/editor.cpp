@@ -1,5 +1,7 @@
 #include "bnote/editor/editor.h"
 
+#include <utility>
+
 #include "bnote/text/utf8.h"
 
 namespace bnote {
@@ -15,18 +17,18 @@ void Editor::handle(const KeyEvent& event) {
     switch (event.type) {
     case KeyType::Char:
         deleteSelection();
-        buffer_.insert(event.ch);
+        insertCodePoint(event.ch);
         break;
     case KeyType::Enter:
         deleteSelection();
-        buffer_.newline();
+        insertNewline();
         break;
     case KeyType::Backspace:
         // With a selection, Backspace removes the selection and nothing else.
         if (hasSelection()) {
             deleteSelection();
         } else {
-            buffer_.backspace();
+            deleteBackward();
         }
         break;
     case KeyType::Up:
@@ -60,15 +62,27 @@ void Editor::handle(const KeyEvent& event) {
     case KeyType::Escape:     selecting_ = false; break;
     case KeyType::Quit:       running_ = false; break;
     case KeyType::ToggleWrap: wrap_ = !wrap_; break;
-    // Save, History, SaveExternal, Copy and Unknown are handled by the session.
+    // Save, History, SaveExternal, Copy, Highlight and Unknown are handled by the session.
     case KeyType::Save:
     case KeyType::History:
     case KeyType::SaveExternal:
     case KeyType::Find:
     case KeyType::Copy:
+    case KeyType::Highlight:
     case KeyType::Unknown:    break;
     }
     updateView();
+}
+
+bool Editor::toggleHighlight() {
+    const std::optional<BufferRange> range = selectionRange();
+    if (!range) return false;
+    highlights_.toggle(*range);
+    return true;
+}
+
+void Editor::setHighlights(std::vector<BufferRange> ranges) {
+    highlights_.set(std::move(ranges), buffer_.lines());
 }
 
 bool Editor::hasSelection() const {
@@ -79,8 +93,7 @@ std::optional<BufferRange> Editor::selectionRange() const {
     if (!hasSelection()) return std::nullopt;
     const BufferPosition anchor{anchorRow_, anchorCol_};
     const BufferPosition cursor{buffer_.row(), buffer_.col()};
-    const bool anchorFirst = anchor.row < cursor.row || (anchor.row == cursor.row && anchor.col <= cursor.col);
-    return anchorFirst ? BufferRange{anchor, cursor} : BufferRange{cursor, anchor};
+    return anchor <= cursor ? BufferRange{anchor, cursor} : BufferRange{cursor, anchor};
 }
 
 std::string Editor::selectedText() const {
@@ -121,19 +134,39 @@ Editor::FindResult Editor::selectMatch(const std::string& query, bool skipCurren
     return FindResult::NotFound;
 }
 
+// Each of these changes the text through the buffer and reports the change to the highlights,
+// so they keep following their text. Any new way of editing the text needs to do the same.
+
+void Editor::insertCodePoint(char32_t codePoint) {
+    const BufferPosition at{buffer_.row(), buffer_.col()};
+    buffer_.insert(codePoint);
+    highlights_.onInsert(at, {at.row, at.col + 1});
+}
+
+void Editor::insertNewline() {
+    const BufferPosition at{buffer_.row(), buffer_.col()};
+    buffer_.newline();
+    highlights_.onInsert(at, {at.row + 1, 0});
+}
+
+void Editor::deleteBackward() {
+    const std::size_t row = buffer_.row();
+    const std::size_t col = buffer_.col();
+    if (col == 0 && row == 0) return;  // nothing before the cursor
+    // The character before the cursor, or at the start of a line, the line break before it.
+    const BufferRange erased =
+        col > 0 ? BufferRange{{row, col - 1}, {row, col}}
+                : BufferRange{{row - 1, codePointCount(buffer_.lines()[row - 1])}, {row, 0}};
+    buffer_.backspace();
+    highlights_.onErase(erased);
+}
+
 void Editor::deleteSelection() {
-    if (!hasSelection()) {
-        selecting_ = false;
-        return;
-    }
-    const bool anchorFirst = anchorRow_ < buffer_.row() ||
-                             (anchorRow_ == buffer_.row() && anchorCol_ <= buffer_.col());
-    if (anchorFirst) {
-        buffer_.eraseBetween(anchorRow_, anchorCol_, buffer_.row(), buffer_.col());
-    } else {
-        buffer_.eraseBetween(buffer_.row(), buffer_.col(), anchorRow_, anchorCol_);
-    }
+    const std::optional<BufferRange> range = selectionRange();
     selecting_ = false;
+    if (!range) return;
+    buffer_.eraseBetween(range->start.row, range->start.col, range->end.row, range->end.col);
+    highlights_.onErase(*range);
 }
 
 void Editor::moveCursor(const KeyEvent& event) {
@@ -168,7 +201,7 @@ void Editor::indent() {
     deleteSelection();
     const std::size_t spaces = kTabWidth - buffer_.col() % kTabWidth;
     for (std::size_t i = 0; i < spaces; ++i) {
-        buffer_.insert(U' ');
+        insertCodePoint(U' ');
     }
 }
 
@@ -189,9 +222,11 @@ void Editor::shiftLines(std::size_t first, std::size_t last, bool indentLines) {
     for (std::size_t row = first; row <= last; ++row) {
         if (indentLines) {
             buffer_.indentLine(row, kTabWidth);
+            highlights_.onInsert({row, 0}, {row, kTabWidth});
             if (selecting_ && anchorRow_ == row) anchorCol_ += kTabWidth;
         } else {
             const std::size_t removed = buffer_.outdentLine(row, kTabWidth);
+            highlights_.onErase({{row, 0}, {row, removed}});
             if (selecting_ && anchorRow_ == row) {
                 anchorCol_ = anchorCol_ > removed ? anchorCol_ - removed : 0;
             }
@@ -207,6 +242,7 @@ void Editor::setViewSize(std::size_t rows, std::size_t cols) {
 
 void Editor::setText(const std::string& text) {
     buffer_ = TextBuffer();
+    highlights_.clear();
     for (char32_t cp : toCodePoints(text)) {
         if (cp == U'\n') {
             buffer_.newline();
