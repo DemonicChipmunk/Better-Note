@@ -164,6 +164,18 @@ TEST(KeyDecoderTest, F2DecodesToSave) {
     EXPECT_EQ(decodeAll("\x1b[12~"), std::vector<KeyEvent>{KeyEvent{KeyType::Save}});
 }
 
+TEST(KeyDecoderTest, F3DecodesToJumpNext) {
+    EXPECT_EQ(decodeAll("\x1b[13~"), std::vector<KeyEvent>{KeyEvent{KeyType::JumpNext}});
+}
+
+TEST(KeyDecoderTest, ShiftF3DecodesToJumpPrevious) {
+    EXPECT_EQ(decodeAll("\x1b[13;2~"), std::vector<KeyEvent>{KeyEvent{KeyType::JumpPrevious}});
+}
+
+TEST(KeyDecoderTest, ShiftF3InTheXtermStyleDecodesToJumpPrevious) {
+    EXPECT_EQ(decodeAll("\x1b[1;2R"), std::vector<KeyEvent>{KeyEvent{KeyType::JumpPrevious}});
+}
+
 TEST(KeyDecoderTest, F4DecodesToHighlight) {
     EXPECT_EQ(decodeAll("\x1b[14~"), std::vector<KeyEvent>{KeyEvent{KeyType::Highlight}});
 }
@@ -339,6 +351,9 @@ TEST(KeyDecoderBindingsTest, CsiBackTabAndFunctionKeys) {
     expectAll({
         {"\x1b[Z", KeyEvent{KeyType::BackTab}},
         {"\x1b[12~", KeyEvent{KeyType::Save}},          // F2
+        {"\x1b[13~", KeyEvent{KeyType::JumpNext}},      // F3
+        {"\x1b[13;2~", KeyEvent{KeyType::JumpPrevious}}, // Shift+F3
+        {"\x1b[1;2R", KeyEvent{KeyType::JumpPrevious}},  // Shift+F3, xterm style
         {"\x1b[14~", KeyEvent{KeyType::Highlight}},     // F4
         {"\x1b[24~", KeyEvent{KeyType::SaveExternal}},  // F12
     });
@@ -348,16 +363,26 @@ TEST(KeyDecoderBindingsTest, CsiBackTabAndTildeWithUnboundParametersAreUnknown) 
     for (const char* params : {"1;2", "1", "2"}) {
         expectDecodesTo(csi(params, 'Z'), KeyEvent{KeyType::Unknown});
     }
-    for (const char* params : {"", "1", "2", "3", "5", "6", "11", "13", "120", "124", "1;2", "12;2", "14;2"}) {
+    for (const char* params : {"", "1", "2", "3", "5", "6", "11", "120", "124", "1;2", "12;2", "14;2", "13;3", "13;5", "13;6", "13;1", "13;2;3"}) {
         expectDecodesTo(csi(params, '~'), KeyEvent{KeyType::Unknown});
     }
 }
 
 TEST(KeyDecoderBindingsTest, CsiUnboundFinalIsUnknownAndDecoderRecovers) {
-    for (char final : {'x', 'm', 'R', 'a', 'z', '@', '`', '}'}) {
+    for (char final : {'x', 'm', 'a', 'z', '@', '`', '}'}) {
         expectDecodesTo(csi("", final), KeyEvent{KeyType::Unknown});
         expectDecodesTo(csi("1;2", final), KeyEvent{KeyType::Unknown});
     }
+}
+
+TEST(KeyDecoderBindingsTest, ABareCsiRIsAScreenReportNotAKey) {
+    // "ESC [ R" with no parameters is not F3: it must not trigger a jump. Terminals also send
+    // "ESC [ <row> ; <col> R" to report the cursor position.
+    expectDecodesTo(csi("", 'R'), KeyEvent{KeyType::Unknown});
+    expectDecodesTo(csi("24;80", 'R'), KeyEvent{KeyType::Unknown});
+    expectDecodesTo(csi("1;1", 'R'), KeyEvent{KeyType::Unknown});
+    expectDecodesTo(csi("1;3", 'R'), KeyEvent{KeyType::Unknown});
+    expectDecodesTo(csi("1", 'R'), KeyEvent{KeyType::Unknown});
 }
 
 TEST(KeyDecoderBindingsTest, CsiParametersJustAtAndOverTheCapAreUnknown) {
@@ -383,6 +408,7 @@ TEST(KeyDecoderSs3Test, SupportedKeysDecode) {
         {"\x1bOH", KeyEvent{KeyType::Home}},
         {"\x1bOF", KeyEvent{KeyType::End}},
         {"\x1bOQ", KeyEvent{KeyType::Save}},       // F2
+        {"\x1bOR", KeyEvent{KeyType::JumpNext}},   // F3
         {"\x1bOS", KeyEvent{KeyType::Highlight}},  // F4
     });
 }
@@ -401,13 +427,17 @@ TEST(KeyDecoderSs3Test, F2MatchesItsCsiForm) {
     EXPECT_EQ(decodeAll("\x1bOQ"), decodeAll("\x1b[12~"));
 }
 
+TEST(KeyDecoderSs3Test, F3MatchesItsCsiForm) {
+    EXPECT_EQ(decodeAll("\x1bOR"), decodeAll("\x1b[13~"));
+}
+
 TEST(KeyDecoderSs3Test, F4MatchesItsCsiForm) {
     EXPECT_EQ(decodeAll("\x1bOS"), decodeAll("\x1b[14~"));
 }
 
 TEST(KeyDecoderSs3Test, UnboundFinalIsUnknownAndDecoderRecovers) {
-    // F1/F3 and the keypad keys are not bound; they must not leak text into the document.
-    for (char final : {'P', 'R', 'M', 'j', 'z', 'O', '[', '1', '2', ';', ' ', '~'}) {
+    // F1 and the keypad keys are not bound; they must not leak text into the document.
+    for (char final : {'P', 'M', 'j', 'z', 'O', '[', '1', '2', ';', ' ', '~'}) {
         expectDecodesTo(ss3(final), KeyEvent{KeyType::Unknown});
     }
 }

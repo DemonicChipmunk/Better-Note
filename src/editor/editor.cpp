@@ -62,13 +62,16 @@ void Editor::handle(const KeyEvent& event) {
     case KeyType::Escape:     selecting_ = false; break;
     case KeyType::Quit:       running_ = false; break;
     case KeyType::ToggleWrap: wrap_ = !wrap_; break;
-    // Save, History, SaveExternal, Copy, Highlight and Unknown are handled by the session.
+    // Save, History, SaveExternal, Find, Copy, Highlight, the jump keys and Unknown are handled
+    // by the session.
     case KeyType::Save:
     case KeyType::History:
     case KeyType::SaveExternal:
     case KeyType::Find:
     case KeyType::Copy:
     case KeyType::Highlight:
+    case KeyType::JumpNext:
+    case KeyType::JumpPrevious:
     case KeyType::Unknown:    break;
     }
     updateView();

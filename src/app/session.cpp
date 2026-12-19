@@ -303,6 +303,8 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::ShiftWordRight:
     case KeyType::ToggleWrap:
     case KeyType::Escape:
+    case KeyType::JumpNext:      // not wired up yet
+    case KeyType::JumpPrevious:
     case KeyType::Unknown:
         editor_.handle(event);
         return;

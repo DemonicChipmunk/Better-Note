@@ -72,6 +72,11 @@ inline constexpr std::array kCsiKeys = {
     CsiBinding{'F', "1;2", KeyType::ShiftEnd},
     CsiBinding{'Z', "", KeyType::BackTab},       // Shift+Tab
     CsiBinding{'~', "12", KeyType::Save},         // F2
+    CsiBinding{'~', "13", KeyType::JumpNext},     // F3
+    CsiBinding{'~', "13;2", KeyType::JumpPrevious}, // Shift+F3
+    // Shift+F3 as xterm sends it. A bare "ESC [ R" is deliberately not F3: terminals use that
+    // final byte to report the cursor position ("ESC [ <row> ; <col> R").
+    CsiBinding{'R', "1;2", KeyType::JumpPrevious},
     CsiBinding{'~', "14", KeyType::Highlight},    // F4
     CsiBinding{'~', "24", KeyType::SaveExternal}, // F12
 };
@@ -84,6 +89,7 @@ inline constexpr std::array kSs3Keys = {
     Ss3Binding{'H', KeyType::Home},
     Ss3Binding{'F', KeyType::End},
     Ss3Binding{'Q', KeyType::Save},      // F2
+    Ss3Binding{'R', KeyType::JumpNext},  // F3
     Ss3Binding{'S', KeyType::Highlight}, // F4
 };
 
