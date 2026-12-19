@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <memory>
 #include <set>
 #include <string>
 
@@ -45,7 +46,7 @@ public:
     void unlock(const std::string& path) override { locks.erase(path); }
     bool write(const std::string& path, const std::string& bytes) override {
         ++writes;
-        if (failWrites) return false;
+        if (failWrites || failingPaths.count(path) != 0) return false;
         files[path] = bytes;
         return true;
     }
@@ -53,6 +54,7 @@ public:
     std::map<std::string, std::string> files;
     std::set<std::string> locks;
     bool failWrites = false;
+    std::set<std::string> failingPaths;  // writes to these fail, others succeed
     int writes = 0;
 };
 
@@ -2618,6 +2620,13 @@ protected:
     static std::string beforeHighlightsFile() {
         return "BNOTE 1\nCURRENT 11\nhello worldVERSIONS 1\nVERSION 0 1700000000 11\nhello world";
     }
+    // Opens the old document `name` and agrees to upgrade it, for tests of what happens to it afterwards.
+    void openAndUpgrade(const std::string& name) {
+        ASSERT_TRUE(session.openDocument(pathFor(name)));
+        ASSERT_EQ(session.mode(), SessionMode::ConfirmUpgrade);
+        type("y");
+        ASSERT_EQ(session.mode(), SessionMode::Editing);
+    }
 };
 
 }  // namespace
@@ -2633,7 +2642,7 @@ TEST_F(SessionLegacyFileTest, ADocumentFromBeforeHighlightsOpensWithNone) {
 
 TEST_F(SessionLegacyFileTest, ADocumentFromBeforeHighlightsCanBeHighlightedAndSaved) {
     store.files[pathFor("old")] = beforeHighlightsFile();
-    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    openAndUpgrade("old");
     highlight(0, 5);
     press(KeyType::Save);
     EXPECT_EQ(storedHighlights("old"), (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, 3}}));
@@ -2657,7 +2666,7 @@ TEST_F(SessionLegacyFileTest, OpeningAnOldFileDoesNotMarkItUnsavedOrChangeIt) {
 
 TEST_F(SessionLegacyFileTest, TheNextSaveWritesTheCurrentFormatAndKeepsEverything) {
     store.files[pathFor("old")] = legacyHighlightFile();
-    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    openAndUpgrade("old");
     press(KeyType::End);
     type("!");
     press(KeyType::Save);
@@ -2677,7 +2686,7 @@ TEST_F(SessionLegacyFileTest, TheNextSaveWritesTheCurrentFormatAndKeepsEverythin
 
 TEST_F(SessionLegacyFileTest, AnOldHighlightCanBeRecoloredAndTheColorIsSaved) {
     store.files[pathFor("old")] = legacyHighlightFile();
-    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    openAndUpgrade("old");
     startChord(0, 5);
     type("b");
     press(KeyType::Save);
@@ -2687,7 +2696,7 @@ TEST_F(SessionLegacyFileTest, AnOldHighlightCanBeRecoloredAndTheColorIsSaved) {
 
 TEST_F(SessionLegacyFileTest, AnOldFileTakesPartInJumping) {
     store.files[pathFor("old")] = legacyHighlightFile();
-    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    openAndUpgrade("old");
     press(KeyType::Home);
     press(KeyType::JumpNext);
     EXPECT_EQ(selected(), "world");
@@ -2833,7 +2842,7 @@ TEST_F(SessionFormatVersionTest, OpeningAnotherDocumentAfterANewerOneCanEditAgai
     store.files[pathFor("old")] = beforeHighlightsFile();
     ASSERT_TRUE(session.openDocument(pathFor("future")));
     ASSERT_TRUE(session.readOnly());
-    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    openAndUpgrade("old");
     EXPECT_FALSE(session.readOnly());
     type("!");
     EXPECT_EQ(editorText(), "hello world!");
@@ -2849,5 +2858,339 @@ TEST_F(SessionFormatVersionTest, ADocumentOpenElsewhereKeepsItsOwnReadOnlyMessag
     EXPECT_EQ(other.message(), "Opened notes read-only: another session has it open.");
     other.handle({KeyType::Char, U'x'});
     EXPECT_EQ(other.message(), kReadOnlyMessage);
+}
+
+// ---- upgrading documents saved in an older format ----
+
+namespace {
+
+const std::string kSettingsPath = "C:\\settings\\settings.txt";
+const char* const kUpgradePrompt = "Older file format. Upgrading makes it unreadable by earlier versions of bnote.";
+const char* const kNotUpgradedNotice = "Read-only: this file is in an older format and was not upgraded.";
+
+class SessionUpgradeTest : public SessionFormatVersionTest {
+protected:
+    void SetUp() override {
+        SessionFormatVersionTest::SetUp();
+        session.setSettingsFile(kSettingsPath);
+    }
+    // Puts an old-format document in the store and opens it, which leaves the question unanswered.
+    void openOld(const std::string& name = "old", const std::string& bytes = beforeHighlightsFile()) {
+        store.files[pathFor(name)] = bytes;
+        ASSERT_TRUE(session.openDocument(pathFor(name)));
+    }
+    bool asking() const { return session.mode() == SessionMode::ConfirmUpgrade; }
+    std::optional<bnote::StoredDocument> stored(const std::string& name) {
+        return bnote::parseDocument(store.files[pathFor(name)]);
+    }
+    bool isCurrentFormat(const std::string& name) {
+        return store.files[pathFor(name)].rfind("BNOTE 2\nOLDEST ", 0) == 0;
+    }
+    // A new session on the same store and settings, as the next launch would be.
+    std::unique_ptr<Session> nextLaunch() {
+        auto next = std::make_unique<Session>(store, [this] { return now; }, kDefaultDir);
+        next->setSettingsFile(kSettingsPath);
+        return next;
+    }
+};
+
+}  // namespace
+
+TEST_F(SessionUpgradeTest, OpeningAnOldDocumentAsksBeforeTouchingIt) {
+    openOld();
+    EXPECT_TRUE(asking());
+    EXPECT_EQ(session.upgradePrompt(), kUpgradePrompt);
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_EQ(editorText(), "hello world");  // it is loaded, ready for the answer
+}
+
+TEST_F(SessionUpgradeTest, ThePromptWarnsThatEarlierVersionsCannotOpenTheUpgradedFile) {
+    openOld();
+    EXPECT_NE(session.upgradePrompt().find("unreadable by earlier versions of bnote"), std::string::npos);
+}
+
+TEST_F(SessionUpgradeTest, TheShortcutBarListsTheAnswers) {
+    openOld();
+    EXPECT_EQ(session.shortcuts(), (std::vector<bnote::Shortcut>{{"Y", "Upgrade"},
+                                                                 {"A", "Always upgrade"},
+                                                                 {"N or Esc", "Not now (read-only)"}}));
+}
+
+TEST_F(SessionUpgradeTest, EveryOldFormatAsksIncludingOnesWithHighlights) {
+    openOld("plain", beforeHighlightsFile());
+    EXPECT_TRUE(asking());
+    openOld("colorless", legacyHighlightFile());
+    EXPECT_TRUE(asking());
+    openOld("colored", "BNOTE 1\nCURRENT 11\nhello worldVERSIONS 0\nHIGHLIGHTS 1\n0 0 0 5 1\n");
+    EXPECT_TRUE(asking());
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kRed)}));
+}
+
+TEST_F(SessionUpgradeTest, KeysThatAreNotAnswersDoNothing) {
+    openOld();
+    type("xwq");
+    press(KeyType::Enter);
+    press(KeyType::Up);
+    press(KeyType::Save);
+    press(KeyType::Highlight);
+    press(KeyType::JumpNext);
+    EXPECT_TRUE(asking());
+    EXPECT_EQ(editorText(), "hello world");
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+    EXPECT_EQ(session.upgradePrompt(), kUpgradePrompt);  // still there after the keys
+}
+
+TEST_F(SessionUpgradeTest, NothingIsWrittenWhileTheQuestionIsOpen) {
+    openOld();
+    session.saveOnClose();
+    now += 1000;
+    session.tick();
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, YesUpgradesTheFileAtOnceWithoutChangingWhatItHolds) {
+    openOld("old", legacyHighlightFile());
+    type("y");
+    EXPECT_FALSE(asking());
+    EXPECT_TRUE(isCurrentFormat("old"));
+    const auto doc = stored("old");
+    ASSERT_TRUE(doc.has_value());
+    EXPECT_EQ(doc->current, "hello world");
+    ASSERT_EQ(doc->versions.size(), 1u);  // no version is added by upgrading
+    EXPECT_EQ(doc->versions[0].text, "hello world");
+    EXPECT_EQ(doc->versions[0].unixSeconds, 1700000000);
+    EXPECT_EQ(doc->highlights, (std::vector<bnote::StoredHighlight>{{0, 0, 0, 5, 3}, {0, 6, 0, 11, 3}}));
+}
+
+TEST_F(SessionUpgradeTest, AfterUpgradingTheDocumentIsEditedAndSavedAsUsual) {
+    openOld();
+    type("y");
+    EXPECT_EQ(session.message(), "Upgraded old. Earlier versions of bnote can no longer open it.");
+    EXPECT_FALSE(session.readOnly());
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    press(KeyType::End);
+    type("!");
+    press(KeyType::Save);
+    EXPECT_EQ(stored("old")->current, "hello world!");
+    EXPECT_EQ(stored("old")->versions.size(), 2u);
+}
+
+TEST_F(SessionUpgradeTest, UppercaseYAnswersToo) {
+    openOld();
+    press(KeyType::Char, U'Y');
+    EXPECT_TRUE(isCurrentFormat("old"));
+}
+
+TEST_F(SessionUpgradeTest, YesDoesNotRememberTheAnswer) {
+    openOld();
+    type("y");
+    EXPECT_EQ(store.files.count(kSettingsPath), 0u);
+    store.files[pathFor("second")] = beforeHighlightsFile();
+    auto next = nextLaunch();
+    ASSERT_TRUE(next->openDocument(pathFor("second")));
+    EXPECT_EQ(next->mode(), SessionMode::ConfirmUpgrade);
+}
+
+TEST_F(SessionUpgradeTest, AlwaysUpgradesNowAndRemembersTheChoice) {
+    openOld();
+    type("a");
+    EXPECT_FALSE(asking());
+    EXPECT_TRUE(isCurrentFormat("old"));
+    EXPECT_EQ(store.files[kSettingsPath], "auto-upgrade yes\n");
+}
+
+TEST_F(SessionUpgradeTest, AfterAlwaysOldFilesAreUpgradedWithoutAsking) {
+    openOld();
+    type("a");
+    store.files[pathFor("second")] = legacyHighlightFile();
+    auto next = nextLaunch();
+    ASSERT_TRUE(next->openDocument(pathFor("second")));
+    EXPECT_EQ(next->mode(), SessionMode::Editing);
+    EXPECT_FALSE(next->readOnly());
+    EXPECT_TRUE(isCurrentFormat("second"));
+    EXPECT_EQ(next->message(), "Opened second (upgraded to the current format).");
+    EXPECT_EQ(next->editor().highlights().all(), (Marked{mark(0, 0, 0, 5), mark(0, 6, 0, 11)}));
+}
+
+TEST_F(SessionUpgradeTest, TheSettingAppliesToTheSessionThatMadeItToo) {
+    openOld();
+    type("a");
+    store.files[pathFor("second")] = beforeHighlightsFile();
+    ASSERT_TRUE(session.openDocument(pathFor("second")));
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_TRUE(isCurrentFormat("second"));
+}
+
+TEST_F(SessionUpgradeTest, AFileAlreadyInTheCurrentFormatNeverAsks) {
+    type("hello");
+    saveAs("notes");
+    store.locks.clear();  // the session that saved it has closed
+    auto next = nextLaunch();
+    ASSERT_TRUE(next->openDocument(pathFor("notes")));
+    EXPECT_EQ(next->mode(), SessionMode::Editing);
+    EXPECT_EQ(next->message(), "Opened notes.");
+}
+
+TEST_F(SessionUpgradeTest, APlainTextFileNeverAsks) {
+    store.files["C:\\work\\plain.txt"] = "BNOTE 1\nCURRENT 2\nhiVERSIONS 0\n";
+    ASSERT_TRUE(session.openDocument("C:\\work\\plain.txt"));
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionUpgradeTest, NotNowOpensItReadOnlyAndUntouched) {
+    openOld();
+    type("n");
+    EXPECT_FALSE(asking());
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(session.message(), "Opened old read-only: it was not upgraded.");
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+    EXPECT_EQ(editorText(), "hello world");
+}
+
+TEST_F(SessionUpgradeTest, EscapeMeansNotNow) {
+    openOld();
+    press(KeyType::Escape);
+    EXPECT_FALSE(asking());
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, ADocumentThatWasNotUpgradedCannotBeChangedOrSaved) {
+    openOld();
+    type("n");
+    type("x");
+    EXPECT_EQ(session.message(), kNotUpgradedNotice);
+    press(KeyType::Save);
+    EXPECT_EQ(session.message(), kNotUpgradedNotice);
+    select(0, 3);
+    press(KeyType::Highlight);
+    EXPECT_EQ(session.message(), kNotUpgradedNotice);
+    press(KeyType::Escape);
+    press(KeyType::Quit);  // nothing unsaved, so it simply quits
+    session.saveOnClose();
+    now += 1000;
+    session.tick();
+    EXPECT_EQ(editorText(), "hello world");
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionUpgradeTest, ADocumentThatWasNotUpgradedCannotBeRevertedInTheHistory) {
+    openOld();
+    type("n");
+    press(KeyType::History);
+    ASSERT_EQ(session.mode(), SessionMode::History);
+    type("r");
+    EXPECT_EQ(session.message(), kNotUpgradedNotice);
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, ADocumentThatWasNotUpgradedCanStillBeReadSearchedAndJumpedThrough) {
+    openOld("old", legacyHighlightFile());
+    type("n");
+    press(KeyType::JumpNext);
+    EXPECT_EQ(selected(), "hello");
+    press(KeyType::Find);
+    EXPECT_EQ(session.mode(), SessionMode::Find);
+}
+
+TEST_F(SessionUpgradeTest, NotNowDoesNotRememberAnything) {
+    openOld();
+    type("n");
+    EXPECT_EQ(store.files.count(kSettingsPath), 0u);
+    auto next = nextLaunch();
+    ASSERT_TRUE(next->openDocument(pathFor("old")));
+    EXPECT_EQ(next->mode(), SessionMode::ConfirmUpgrade);  // asked again
+}
+
+TEST_F(SessionUpgradeTest, ADocumentThatWasNotUpgradedDoesNotHoldTheEditLock) {
+    openOld();
+    type("n");
+    EXPECT_TRUE(store.locks.empty());
+}
+
+TEST_F(SessionUpgradeTest, QuittingAtTheQuestionWorks) {
+    openOld();
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, ADocumentOpenInAnotherSessionIsNotAskedAboutAndIsLeftAlone) {
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    store.locks.insert(pathFor("old"));  // another session has it
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(session.message(), "Opened old read-only: another session has it open.");
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, AutoUpgradeLeavesADocumentOpenInAnotherSessionAlone) {
+    store.files[kSettingsPath] = "auto-upgrade yes\n";
+    session.setSettingsFile(kSettingsPath);
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    store.locks.insert(pathFor("old"));
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, AFailedUpgradeKeepsTheOldFileAndOpensItReadOnly) {
+    openOld();
+    store.failingPaths.insert(pathFor("old"));
+    type("y");
+    EXPECT_FALSE(asking());
+    EXPECT_EQ(session.message(), "Could not upgrade old: writing the file failed.");
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+    type("x");
+    EXPECT_EQ(session.message(), kNotUpgradedNotice);
+}
+
+TEST_F(SessionUpgradeTest, AFailedAutomaticUpgradeAlsoKeepsTheOldFile) {
+    store.files[kSettingsPath] = "auto-upgrade yes\n";
+    session.setSettingsFile(kSettingsPath);
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    store.failingPaths.insert(pathFor("old"));
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_EQ(session.message(), "Could not upgrade old: writing the file failed.");
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, AChoiceThatCannotBeRememberedStillUpgradesTheFile) {
+    openOld();
+    store.failingPaths.insert(kSettingsPath);
+    type("a");
+    EXPECT_TRUE(isCurrentFormat("old"));
+    EXPECT_FALSE(session.readOnly());
+    EXPECT_EQ(session.message(), "Upgraded old, but the choice could not be saved. Earlier versions of bnote can no "
+                                 "longer open it.");
+}
+
+TEST_F(SessionUpgradeTest, ADamagedSettingsFileIsIgnored) {
+    store.files[kSettingsPath] = "\x01\x02 garbage \xff\n";
+    session.setSettingsFile(kSettingsPath);
+    openOld();
+    EXPECT_TRUE(asking());
+}
+
+TEST_F(SessionUpgradeTest, WithoutASettingsFileTheQuestionIsAskedEveryTime) {
+    Session bare{store, [this] { return now; }, kDefaultDir};
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    ASSERT_TRUE(bare.openDocument(pathFor("old")));
+    EXPECT_EQ(bare.mode(), SessionMode::ConfirmUpgrade);
+    bare.handle({KeyType::Char, U'a'});
+    EXPECT_TRUE(isCurrentFormat("old"));  // still upgraded, there is just nowhere to remember it
+}
+
+TEST_F(SessionUpgradeTest, OpeningAnOldFileFromThePickerAsksToo) {
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    session.offerOpenChoices({{"old", pathFor("old")}});
+    press(KeyType::Enter);
+    EXPECT_TRUE(asking());
 }
 

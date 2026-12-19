@@ -60,6 +60,12 @@ const std::vector<ControlSection>& controlSections() {
             {"Esc", "Cancel"},
             {"Ctrl+Q", "Quit"},
         }},
+        {"Older file format when opening a document", {
+            {"Y", "Upgrade it now; earlier versions of bnote can no longer open it"},
+            {"A", "Upgrade it, and upgrade older documents without asking from now on"},
+            {"N or Esc", "Open it read-only, leaving the file as it is"},
+            {"Ctrl+Q", "Quit"},
+        }},
         {"Unsaved changes when exiting", {
             {"S", "Save and exit"},
             {"D", "Discard the changes and exit"},

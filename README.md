@@ -118,6 +118,25 @@ version it needs and leaves the file alone. A document written in a newer file l
 your version can still read opens read-only, so that saving it cannot lose what your version
 does not know about.
 
+### Upgrading older documents
+
+Opening a document saved by an earlier bnote asks before it is touched:
+
+    old.bnote  |  Older file format. Upgrading makes it unreadable by earlier versions of bnote.
+    Y Upgrade   |   A Always upgrade   |   N or Esc Not now (read-only)
+
+- **Y** rewrites the file in the current format right away, with the same text, versions and
+  highlights, and you can edit as usual. Earlier versions of bnote can no longer open it.
+- **A** does the same, and remembers the choice: from then on older documents are upgraded
+  when opened, without asking. The choice is kept in `settings.txt` in bnote's storage folder
+  (`%LOCALAPPDATA%\bnote`); delete that file to be asked again.
+- **N** or **Esc** opens the document read-only and leaves the file exactly as it was, so
+  earlier versions can still open it. You are asked again the next time you open it.
+
+A document that is open in another session is not asked about; it opens read-only as always.
+If the file cannot be rewritten it stays as it was and opens read-only. New documents are
+always saved in the current format, and plain text files are not affected.
+
 ## Saving
 
 Ctrl+S saves the document in bnote's own storage folder,

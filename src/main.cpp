@@ -292,6 +292,7 @@ int runEditor(bool opening, const std::optional<std::string>& target) {
         [&terminal](const std::string& text) { return terminal.copyToClipboard(text); });
     session.setHoldReporting(terminal.reportsHeldKeys());
     if (const auto recents = bnote::recentFilesPath()) session.setRecentsFile(*recents);
+    if (const auto settings = bnote::settingsFilePath()) session.setSettingsFile(*settings);
     bnote::KeyDecoder decoder;
     // The main loop and the console close handler (another thread) both use the session.
     std::mutex sessionMutex;

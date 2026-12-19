@@ -129,8 +129,12 @@ void Session::makeReadOnly(ReadOnlyReason reason) {
 }
 
 std::string Session::readOnlyNotice() const {
-    return readOnlyReason_ == ReadOnlyReason::NewerFormat ? "Read-only: this file was saved by a newer bnote."
-                                                          : "Read-only: this file is open in another session.";
+    switch (readOnlyReason_) {
+    case ReadOnlyReason::NewerFormat: return "Read-only: this file was saved by a newer bnote.";
+    case ReadOnlyReason::NotUpgraded: return "Read-only: this file is in an older format and was not upgraded.";
+    case ReadOnlyReason::OtherSession: break;
+    }
+    return "Read-only: this file is open in another session.";
 }
 
 void Session::handle(const KeyEvent& event) {
@@ -143,6 +147,7 @@ void Session::handle(const KeyEvent& event) {
     case SessionMode::Recovery:    handleRecovery(event); break;
     case SessionMode::Open:        handleOpen(event); break;
     case SessionMode::Find:        handleFind(event); break;
+    case SessionMode::ConfirmUpgrade: handleUpgradeConfirm(event); break;
     }
     // The quit warning only holds for the key press straight after it.
     if (event.type != KeyType::Quit) quitWarned_ = false;
@@ -211,6 +216,8 @@ std::vector<Shortcut> Session::shortcuts() const {
         return {{"Up/Down", "Select file"}, {"Enter", "Open"}, {"Esc", "Cancel"}};
     case SessionMode::Find:
         return {{"Enter", "Next match"}, {"Esc", "Done"}};
+    case SessionMode::ConfirmUpgrade:
+        return {{"Y", "Upgrade"}, {"A", "Always upgrade"}, {"N or Esc", "Not now (read-only)"}};
     }
     return {};
 }
@@ -357,12 +364,23 @@ void Session::rememberRecent(const std::string& path) {
     store_.write(recentsPath_, serializeRecentFiles(recents_));
 }
 
+void Session::setSettingsFile(std::string path) {
+    settingsPath_ = std::move(path);
+    std::string text;
+    if (store_.read(settingsPath_, text)) settings_ = parseSettings(text);
+}
+
+std::string Session::upgradePrompt() {
+    return "Older file format. Upgrading makes it unreadable by earlier versions of bnote.";
+}
+
 bool Session::openDocument(const std::string& path) {
     std::string bytes;
     if (!store_.read(path, bytes)) {
         message_ = "Could not open " + displayName(path) + ".";
         return false;
     }
+    bool olderFormat = false;  // a bnote document in a format this version no longer writes
     if (isInternalPath(path)) {
         if (const std::optional<std::string> needed = versionNeededToOpen(bytes)) {
             message_ = "Could not open " + displayName(path) + ": it needs bnote " + *needed +
@@ -374,6 +392,7 @@ bool Session::openDocument(const std::string& path) {
             message_ = "Could not open " + displayName(path) + ": the file is damaged.";
             return false;
         }
+        olderFormat = doc->format < kFormatVersion;
         if (doc->format > kFormatVersion) {
             makeReadOnly(ReadOnlyReason::NewerFormat);
         } else {
@@ -402,14 +421,67 @@ bool Session::openDocument(const std::string& path) {
     autosave_.noteSaved();
     mode_ = SessionMode::Editing;
     rememberRecent(path);
-    if (!readOnly_) {
-        message_ = "Opened " + displayName(path) + ".";
-    } else if (readOnlyReason_ == ReadOnlyReason::NewerFormat) {
-        message_ = "Opened " + displayName(path) + " read-only: it was saved by a newer bnote.";
+    if (readOnly_) {
+        message_ = "Opened " + displayName(path) + " read-only: " +
+                   (readOnlyReason_ == ReadOnlyReason::NewerFormat ? "it was saved by a newer bnote."
+                                                                   : "another session has it open.");
+    } else if (olderFormat) {
+        offerUpgrade();
     } else {
-        message_ = "Opened " + displayName(path) + " read-only: another session has it open.";
+        message_ = "Opened " + displayName(path) + ".";
     }
     return true;
+}
+
+void Session::offerUpgrade() {
+    if (!settings_.autoUpgrade) {
+        mode_ = SessionMode::ConfirmUpgrade;  // nothing is written until the user answers
+        return;
+    }
+    if (upgradeCurrent()) message_ = "Opened " + displayName(internalPath_) + " (upgraded to the current format).";
+}
+
+bool Session::upgradeCurrent() {
+    if (!writeDocument(internalPath_, editor_.text(), history_, editor_.highlights().all())) {
+        makeReadOnly(ReadOnlyReason::NotUpgraded);
+        message_ = "Could not upgrade " + displayName(internalPath_) + ": writing the file failed.";
+        return false;
+    }
+    autosave_.noteSaved();
+    return true;
+}
+
+void Session::handleUpgradeConfirm(const KeyEvent& event) {
+    if (event.type == KeyType::Quit) {
+        quit_ = true;  // the file stays as it is
+    } else if (event.type == KeyType::Escape) {
+        declineUpgrade();
+    } else if (event.type == KeyType::Char) {
+        switch (event.ch) {
+        case U'y': case U'Y': finishUpgrade(false); break;
+        case U'a': case U'A': finishUpgrade(true); break;
+        case U'n': case U'N': declineUpgrade(); break;
+        default: break;
+        }
+    }
+}
+
+void Session::finishUpgrade(bool always) {
+    mode_ = SessionMode::Editing;
+    if (!upgradeCurrent()) return;
+    bool remembered = true;
+    if (always) {
+        settings_.autoUpgrade = true;
+        remembered = settingsPath_.empty() || store_.write(settingsPath_, serializeSettings(settings_));
+    }
+    message_ = "Upgraded " + displayName(internalPath_) + (remembered ? "" : ", but the choice could not be saved") +
+               ". Earlier versions of bnote can no longer open it.";
+}
+
+void Session::declineUpgrade() {
+    mode_ = SessionMode::Editing;
+    makeReadOnly(ReadOnlyReason::NotUpgraded);
+    message_ = "Opened " + displayName(internalPath_) + " read-only: it was not upgraded.";
 }
 
 void Session::offerOpenChoices(std::vector<OpenChoice> choices) {
@@ -923,7 +995,7 @@ bool Session::saveInternal(const std::string& path) {
         next.record(text, clock_());
     }
     const std::vector<Highlight>& highlights = editor_.highlights().all();
-    if (!store_.write(path, serializeDocument(StoredDocument{text, next.versions(), toStored(highlights)}))) {
+    if (!writeDocument(path, text, next, highlights)) {
         message_ = "Could not save: writing the file failed.";
         return false;
     }
@@ -934,6 +1006,11 @@ bool Session::saveInternal(const std::string& path) {
     rememberRecent(path);
     message_ = "Saved";
     return true;
+}
+
+bool Session::writeDocument(const std::string& path, const std::string& text, const VersionHistory& history,
+                            const std::vector<Highlight>& highlights) {
+    return store_.write(path, serializeDocument(StoredDocument{text, history.versions(), toStored(highlights)}));
 }
 
 bool Session::saveExternal(const std::string& path) {
@@ -963,8 +1040,7 @@ void Session::revertSelected() {
     // Versions hold no highlights. The current ones stay, cut to fit the restored text.
     const std::vector<Highlight> kept = Highlights::fitted(editor_.highlights().all(), splitLines(restored));
 
-    if (!store_.write(internalPath_,
-                      serializeDocument(StoredDocument{restored, next.versions(), toStored(kept)}))) {
+    if (!writeDocument(internalPath_, restored, next, kept)) {
         message_ = "Could not save: writing the file failed.";
         return;
     }

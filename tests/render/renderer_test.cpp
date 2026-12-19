@@ -239,6 +239,17 @@ TEST_F(RendererSessionTest, BottomRowShowsSaveInternallyTitle) {
     EXPECT_NE(frame.find("Save Internally: abc"), std::string::npos);
 }
 
+TEST_F(RendererSessionTest, OpeningAnOldDocumentShowsTheUpgradeWarningAndAnswers) {
+    store.files[*bnote::internalPathFor("old")] =
+        "BNOTE 1\nCURRENT 2\nhiVERSIONS 1\nVERSION 0 1700000000 2\nhi";
+    ASSERT_TRUE(session.openDocument(*bnote::internalPathFor("old")));
+    ASSERT_EQ(session.mode(), bnote::SessionMode::ConfirmUpgrade);
+    const std::string frame = draw(10, 100);
+    EXPECT_NE(frame.find("old.bnote  |  Older file format. Upgrading makes it unreadable by earlier versions of bnote."),
+              std::string::npos);
+    EXPECT_NE(frame.find("Y Upgrade   |   A Always upgrade   |   N or Esc Not now (read-only)"), std::string::npos);
+}
+
 TEST_F(RendererSessionTest, BottomRowShowsSaveExternallyTitle) {
     press(bnote::KeyType::SaveExternal);
     const std::string frame = draw();

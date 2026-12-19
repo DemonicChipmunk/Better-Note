@@ -14,10 +14,12 @@
 #include "bnote/storage/autosave_policy.h"
 #include "bnote/storage/document_store.h"
 #include "bnote/storage/open_targets.h"
+#include "bnote/storage/settings.h"
 
 namespace bnote {
 
-enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery, Open, Find };
+// ConfirmUpgrade: a document saved by an older bnote is open and waiting to be upgraded or not.
+enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery, Open, Find, ConfirmUpgrade };
 
 // The two columns of the history screen. Up/Down act on the focused one.
 enum class HistoryPane { Versions, Text };
@@ -51,8 +53,9 @@ public:
     ~Session();
 
     // True when the document can be read and copied but not edited or saved: it is open in another
-    // session (close that session and open the file again to edit), or it was saved by a newer bnote
-    // than this one, which would lose what it does not know if it saved the file again.
+    // session (close that session and open the file again to edit), it was saved by a newer bnote
+    // than this one (which would lose what it does not know if it saved the file again), or it is in an
+    // older file format and the user did not agree to upgrade it.
     bool readOnly() const { return readOnly_; }
 
     // Tells the session whether the terminal reports which of F3 and F4 is held (see
@@ -95,7 +98,12 @@ public:
     // Recent files are kept in this file (one path per line), read now and rewritten on
     // every save and open.
     void setRecentsFile(std::string path);
+    // The user's settings are kept in this file, read now and rewritten when "always upgrade" is chosen.
+    // Without one, nothing is remembered between runs.
+    void setSettingsFile(std::string path);
     const std::vector<std::string>& recents() const { return recents_; }
+    // What the status row says in ConfirmUpgrade mode: why the question is being asked.
+    static std::string upgradePrompt();
 
     // Opens a file: a .bnote file as an internal document, anything else as plain text.
     // Returns false, with a message, if it could not be read.
@@ -137,6 +145,7 @@ private:
     void handleRecovery(const KeyEvent& event);
     void handleOpen(const KeyEvent& event);
     void handleFind(const KeyEvent& event);
+    void handleUpgradeConfirm(const KeyEvent& event);
     void runFind(bool skipCurrent);
     void rememberRecent(const std::string& path);
     // Takes the edit lock on `path` for this session. False if another session has it.
@@ -144,9 +153,17 @@ private:
     void acquireLock(const std::string& path);  // for a document just opened
     void releaseLock();
     // Why the document is read-only, and what the refusal to edit it says.
-    enum class ReadOnlyReason { OtherSession, NewerFormat };
+    enum class ReadOnlyReason { OtherSession, NewerFormat, NotUpgraded };
     void makeReadOnly(ReadOnlyReason reason);
     std::string readOnlyNotice() const;
+    // A document in an older file format was just opened and may be written: upgrades it at once if the
+    // user chose to always do so, and otherwise asks.
+    void offerUpgrade();
+    // Rewrites the open document in the current format, keeping its text, versions and highlights.
+    // On failure the file is left as it was and the document is opened read-only.
+    bool upgradeCurrent();
+    void finishUpgrade(bool always);  // the user agreed; `always` also remembers the choice
+    void declineUpgrade();
     void showRecovery();  // sets the message for the first item, or leaves recovery
     void restoreRecovery();
     void deleteRecovery();
@@ -186,6 +203,9 @@ private:
     bool saveInternal(const std::string& path);
     bool saveExternal(const std::string& path);
     void revertSelected();
+    // Writes the internal document `path`. False if the store could not.
+    bool writeDocument(const std::string& path, const std::string& text, const VersionHistory& history,
+                       const std::vector<Highlight>& highlights);
 
     DocumentStore& store_;
     std::function<std::int64_t()> clock_;
@@ -233,6 +253,8 @@ private:
     bool readOnly_ = false;
     ReadOnlyReason readOnlyReason_ = ReadOnlyReason::OtherSession;  // meaningful while readOnly_
     std::vector<std::string> recents_;    // newest first
+    std::string settingsPath_;            // empty when settings are not kept
+    Settings settings_;
     bool quitWarned_ = false;
     bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"
     bool quit_ = false;

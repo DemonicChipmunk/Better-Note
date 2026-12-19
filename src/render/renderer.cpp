@@ -136,6 +136,8 @@ std::string statusLine(const Session& session, std::size_t cols) {
     } else if (session.mode() == SessionMode::Find) {
         body = "Find: " + session.findText();
         if (!session.message().empty()) body += "  -  " + session.message();
+    } else if (session.mode() == SessionMode::ConfirmUpgrade) {
+        body = Session::upgradePrompt();
     } else {
         body = session.message();
     }
