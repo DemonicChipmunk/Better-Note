@@ -100,14 +100,23 @@ then the keys: F3 and Shift+F3 keep jumping with the filter, and any other key e
 choice and does what it normally does. F4 on the highlight you landed on starts choosing a
 color for it. The filter is not saved with the document.
 
-Documents saved by earlier versions open as they were: ones with no highlights stay that
-way, and highlights saved before colors existed open as yellow, which is how they looked.
-Nothing is rewritten just by opening a file; the next time the document is saved it is
-written in the current format.
-
 Highlights belong to bnote documents. A plain text file opened with `--open`, or a plain-text
 copy saved with F12, has nowhere to keep them. Version history does not include highlights:
 reverting keeps the current highlights, cut to fit the older text.
+
+## File versions
+
+Documents saved by earlier versions of bnote open as they were: ones with no highlights stay
+that way, and highlights saved before colors existed open as yellow, which is how they
+looked. Nothing is rewritten just by opening a file; the next time the document is saved it
+is written in the current format.
+
+Every document records the oldest version of bnote that can open it (`bnote --version` shows
+yours). A document saved by this version needs 0.2.0 or newer, so earlier versions report it
+as damaged. If you open a document that needs a newer bnote than yours, bnote says which
+version it needs and leaves the file alone. A document written in a newer file layout that
+your version can still read opens read-only, so that saving it cannot lose what your version
+does not know about.
 
 ## Saving
 

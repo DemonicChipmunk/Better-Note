@@ -9,6 +9,7 @@
 #include "bnote/storage/document_file.h"
 #include "bnote/storage/recent_files.h"
 #include "bnote/text/utf8.h"
+#include "bnote/version.h"
 
 namespace bnote {
 
@@ -117,7 +118,19 @@ bool Session::claim(const std::string& path) {
 void Session::acquireLock(const std::string& path) {
     releaseLock();
     readOnly_ = !store_.tryLock(path);
+    readOnlyReason_ = ReadOnlyReason::OtherSession;
     if (!readOnly_) lockedPath_ = path;
+}
+
+void Session::makeReadOnly(ReadOnlyReason reason) {
+    releaseLock();  // nothing here will be written, so another session may as well edit it
+    readOnly_ = true;
+    readOnlyReason_ = reason;
+}
+
+std::string Session::readOnlyNotice() const {
+    return readOnlyReason_ == ReadOnlyReason::NewerFormat ? "Read-only: this file was saved by a newer bnote."
+                                                          : "Read-only: this file is open in another session.";
 }
 
 void Session::handle(const KeyEvent& event) {
@@ -251,7 +264,7 @@ void Session::handleEditing(const KeyEvent& event) {
                              event.type == KeyType::Tab || event.type == KeyType::BackTab ||
                              event.type == KeyType::Highlight;
     if (readOnly_ && changesText) {
-        message_ = "Read-only: this file is open in another session.";
+        message_ = readOnlyNotice();
         return;
     }
     switch (event.type) {
@@ -351,12 +364,21 @@ bool Session::openDocument(const std::string& path) {
         return false;
     }
     if (isInternalPath(path)) {
+        if (const std::optional<std::string> needed = versionNeededToOpen(bytes)) {
+            message_ = "Could not open " + displayName(path) + ": it needs bnote " + *needed +
+                       " or newer (this is " + kVersion + ").";
+            return false;
+        }
         const std::optional<StoredDocument> doc = parseDocument(bytes);
         if (!doc) {
             message_ = "Could not open " + displayName(path) + ": the file is damaged.";
             return false;
         }
-        acquireLock(path);
+        if (doc->format > kFormatVersion) {
+            makeReadOnly(ReadOnlyReason::NewerFormat);
+        } else {
+            acquireLock(path);
+        }
         editor_.setText(doc->current);
         editor_.setHighlights(fromStored(doc->highlights));
         history_ = VersionHistory(doc->versions);
@@ -380,8 +402,13 @@ bool Session::openDocument(const std::string& path) {
     autosave_.noteSaved();
     mode_ = SessionMode::Editing;
     rememberRecent(path);
-    message_ = readOnly_ ? "Opened " + displayName(path) + " read-only: another session has it open."
-                         : "Opened " + displayName(path) + ".";
+    if (!readOnly_) {
+        message_ = "Opened " + displayName(path) + ".";
+    } else if (readOnlyReason_ == ReadOnlyReason::NewerFormat) {
+        message_ = "Opened " + displayName(path) + " read-only: it was saved by a newer bnote.";
+    } else {
+        message_ = "Opened " + displayName(path) + " read-only: another session has it open.";
+    }
     return true;
 }
 
@@ -666,7 +693,7 @@ void Session::handleHistory(const KeyEvent& event) {
         }
         if (event.ch != U'r' && event.ch != U'R') return;
         if (readOnly_) {
-            message_ = "Read-only: this file is open in another session.";
+            message_ = readOnlyNotice();
             return;
         }
         revertSelected();

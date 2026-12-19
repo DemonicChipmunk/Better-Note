@@ -50,8 +50,9 @@ public:
             std::string defaultDirectory);
     ~Session();
 
-    // True when the document is open in another session: it can be read and copied,
-    // but not edited or saved. Close that session and open this file again to edit.
+    // True when the document can be read and copied but not edited or saved: it is open in another
+    // session (close that session and open the file again to edit), or it was saved by a newer bnote
+    // than this one, which would lose what it does not know if it saved the file again.
     bool readOnly() const { return readOnly_; }
 
     // Tells the session whether the terminal reports which of F3 and F4 is held (see
@@ -142,6 +143,10 @@ private:
     bool claim(const std::string& path);
     void acquireLock(const std::string& path);  // for a document just opened
     void releaseLock();
+    // Why the document is read-only, and what the refusal to edit it says.
+    enum class ReadOnlyReason { OtherSession, NewerFormat };
+    void makeReadOnly(ReadOnlyReason reason);
+    std::string readOnlyNotice() const;
     void showRecovery();  // sets the message for the first item, or leaves recovery
     void restoreRecovery();
     void deleteRecovery();
@@ -226,6 +231,7 @@ private:
     std::string recentsPath_;             // empty when recent files are not kept
     std::string lockedPath_;              // the file whose edit lock this session holds
     bool readOnly_ = false;
+    ReadOnlyReason readOnlyReason_ = ReadOnlyReason::OtherSession;  // meaningful while readOnly_
     std::vector<std::string> recents_;    // newest first
     bool quitWarned_ = false;
     bool quitAfterSave_ = false;  // the name prompt was opened by "save and exit"

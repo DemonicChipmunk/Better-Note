@@ -7,17 +7,29 @@
 #include <utility>
 
 #include "bnote/editor/highlight_color.h"
+#include "bnote/storage/version_number.h"
+#include "bnote/version.h"
 
 namespace bnote {
 
 namespace {
 
-constexpr const char* kHeader = "BNOTE 1\n";
-
 // Cursor over the input; every read method returns false on any mismatch.
 class Reader {
 public:
     explicit Reader(const std::string& bytes) : bytes_(bytes) {}
+
+    // True if the next bytes are `s`, without reading them.
+    bool startsWith(const std::string& s) const { return bytes_.compare(pos_, s.size(), s) == 0; }
+
+    // Reads up to and including the next line end, which is not part of `out`.
+    bool line(std::string& out) {
+        const std::size_t end = bytes_.find('\n', pos_);
+        if (end == std::string::npos) return false;
+        out.assign(bytes_, pos_, end - pos_);
+        pos_ = end + 1;
+        return true;
+    }
 
     bool literal(const std::string& s) {
         if (bytes_.compare(pos_, s.size(), s) != 0 || pos_ + s.size() > bytes_.size()) {
@@ -107,10 +119,37 @@ bool parseHighlights(Reader& r, std::vector<StoredHighlight>& out) {
     return true;
 }
 
+// The first lines of a file: "BNOTE <format>" and, from format 2 on, "OLDEST <version>", the oldest
+// bnote that can open it. Files from format 1 do not say, and every release can read those.
+struct Header {
+    int format = 0;
+    std::optional<VersionNumber> oldest;
+};
+
+bool parseHeader(Reader& r, Header& header) {
+    std::int64_t format = 0;
+    if (!r.literal("BNOTE ") || !r.integer('\n', format) || format < 1 ||
+        format > std::numeric_limits<int>::max()) {
+        return false;
+    }
+    header.format = static_cast<int>(format);
+    if (header.format == 1) return true;
+    std::string version;
+    if (!r.literal("OLDEST ") || !r.line(version)) return false;
+    header.oldest = parseVersionNumber(version);
+    return header.oldest.has_value();
+}
+
+// True when `header` says a newer bnote than this one is needed.
+bool needsNewerProgram(const Header& header) {
+    const std::optional<VersionNumber> program = parseVersionNumber(kVersion);
+    return header.oldest && program && *program < *header.oldest;
+}
+
 }  // namespace
 
 std::string serializeDocument(const StoredDocument& doc) {
-    std::string out = kHeader;
+    std::string out = "BNOTE " + std::to_string(kFormatVersion) + "\nOLDEST " + kOldestCompatibleVersion + "\n";
     out += "CURRENT " + std::to_string(doc.current.size()) + "\n";
     out += doc.current;
     out += "VERSIONS " + std::to_string(doc.versions.size()) + "\n";
@@ -130,7 +169,9 @@ std::optional<StoredDocument> parseDocument(const std::string& bytes) {
     StoredDocument doc;
     std::int64_t n = 0;
 
-    if (!r.literal(kHeader)) return std::nullopt;
+    Header header;
+    if (!parseHeader(r, header) || needsNewerProgram(header)) return std::nullopt;
+    doc.format = header.format;
     if (!r.literal("CURRENT ") || !r.integer('\n', n) || !r.block(n, doc.current)) {
         return std::nullopt;
     }
@@ -147,9 +188,22 @@ std::optional<StoredDocument> parseDocument(const std::string& bytes) {
         v.unixSeconds = seconds;
         doc.versions.push_back(std::move(v));
     }
+    if (header.format > kFormatVersion) {
+        // A newer format that this program may still read only ever adds to what follows the versions,
+        // so what is known is read and the rest is left alone.
+        if (r.startsWith("HIGHLIGHTS ") && !parseHighlights(r, doc.highlights)) return std::nullopt;
+        return doc;
+    }
     if (!r.atEnd() && !parseHighlights(r, doc.highlights)) return std::nullopt;
     if (!r.atEnd()) return std::nullopt;
     return doc;
+}
+
+std::optional<std::string> versionNeededToOpen(const std::string& bytes) {
+    Reader r(bytes);
+    Header header;
+    if (!parseHeader(r, header) || !needsNewerProgram(header)) return std::nullopt;
+    return toString(*header.oldest);
 }
 
 }  // namespace bnote

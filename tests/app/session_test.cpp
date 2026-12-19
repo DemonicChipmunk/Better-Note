@@ -15,6 +15,7 @@
 #include "bnote/storage/document_file.h"
 #include "bnote/storage/document_store.h"
 #include "bnote/text/utf8.h"
+#include "bnote/version.h"
 #include "../support/environment.h"
 #include "../support/ranges.h"
 
@@ -2713,3 +2714,140 @@ TEST_F(SessionLegacyFileTest, ADamagedHighlightLineIsStillReportedAsDamaged) {
     EXPECT_FALSE(session.openDocument(pathFor("bad")));
     EXPECT_NE(session.message().find("damaged"), std::string::npos);
 }
+
+// ---- documents that say which bnote can open them ----
+
+namespace {
+
+class SessionFormatVersionTest : public SessionLegacyFileTest {
+protected:
+    // A document of a later format, which says this version can still read it.
+    static std::string newerFormatFile() {
+        return "BNOTE 9\nOLDEST 0.2.0\nCURRENT 11\nhello worldVERSIONS 1\nVERSION 0 1700000000 11\nhello world"
+               "HIGHLIGHTS 1\n0 0 0 5 1\nA BLOCK FROM THE FUTURE\n";
+    }
+    // A document that needs a bnote far newer than this one.
+    static std::string tooNewFile() { return "BNOTE 2\nOLDEST 99.0.0\nCURRENT 2\nhiVERSIONS 0\n"; }
+    std::string readOnlyNewerMessage() const { return "Read-only: this file was saved by a newer bnote."; }
+};
+
+}  // namespace
+
+TEST_F(SessionFormatVersionTest, NewDocumentsAreSavedInTheCurrentFormat) {
+    type("hello");
+    saveAs("notes");
+    const std::string& bytes = store.files[pathFor("notes")];
+    EXPECT_EQ(bytes.rfind(std::string("BNOTE 2\nOLDEST ") + bnote::kOldestCompatibleVersion + "\n", 0), 0u);
+}
+
+TEST_F(SessionFormatVersionTest, ThisProgramIsNeverOlderThanTheFilesItWrites) {
+    // If this failed, every document saved here would be refused by the program that saved it.
+    EXPECT_FALSE(bnote::versionNeededToOpen(bnote::serializeDocument({"x", {}})).has_value());
+    EXPECT_STREQ(bnote::kOldestCompatibleVersion, bnote::kVersion);
+}
+
+TEST_F(SessionFormatVersionTest, ADocumentThatNeedsANewerBnoteIsRefusedWithTheVersionItNeeds) {
+    type("mine");
+    store.files[pathFor("far")] = tooNewFile();
+    EXPECT_FALSE(session.openDocument(pathFor("far")));
+    EXPECT_EQ(session.message(), "Could not open far: it needs bnote 99.0.0 or newer (this is " +
+                                     std::string(bnote::kVersion) + ").");
+    EXPECT_EQ(editorText(), "mine");  // nothing changed
+    EXPECT_FALSE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("far")], tooNewFile());
+}
+
+TEST_F(SessionFormatVersionTest, ANewerFileIsReportedAsNeedingANewerBnoteNotAsDamaged) {
+    store.files[pathFor("far")] = "BNOTE 40\nOLDEST 7.1.0\n\x01\x02 a layout nobody here knows";
+    EXPECT_FALSE(session.openDocument(pathFor("far")));
+    EXPECT_NE(session.message().find("needs bnote 7.1.0 or newer"), std::string::npos);
+    EXPECT_EQ(session.message().find("damaged"), std::string::npos);
+}
+
+TEST_F(SessionFormatVersionTest, ADamagedFileIsStillReportedAsDamaged) {
+    store.files[pathFor("bad")] = "BNOTE 2\nOLDEST 0.2.0\nCURRENT 99\nabc";
+    EXPECT_FALSE(session.openDocument(pathFor("bad")));
+    EXPECT_NE(session.message().find("damaged"), std::string::npos);
+}
+
+TEST_F(SessionFormatVersionTest, ANewerFormatThatStaysCompatibleOpensReadOnly) {
+    store.files[pathFor("future")] = newerFormatFile();
+    ASSERT_TRUE(session.openDocument(pathFor("future")));
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(session.message(), "Opened future read-only: it was saved by a newer bnote.");
+    EXPECT_EQ(editorText(), "hello world");
+    EXPECT_EQ(highlights(), (Marked{mark(0, 0, 0, 5, bnote::kRed)}));
+    EXPECT_EQ(session.history().size(), 1u);
+}
+
+TEST_F(SessionFormatVersionTest, ANewerFormatIsNeverEditedOrRewritten) {
+    store.files[pathFor("future")] = newerFormatFile();
+    ASSERT_TRUE(session.openDocument(pathFor("future")));
+
+    type("x");
+    EXPECT_EQ(session.message(), readOnlyNewerMessage());
+    press(KeyType::Save);
+    EXPECT_EQ(session.message(), readOnlyNewerMessage());
+    select(0, 3);
+    press(KeyType::Highlight);
+    EXPECT_EQ(session.message(), readOnlyNewerMessage());
+    EXPECT_EQ(editorText(), "hello world");
+    session.saveOnClose();
+    now += 100;
+    session.tick();
+    EXPECT_EQ(store.files[pathFor("future")], newerFormatFile());
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionFormatVersionTest, ANewerFormatCannotBeRevertedInTheHistory) {
+    store.files[pathFor("future")] = newerFormatFile();
+    ASSERT_TRUE(session.openDocument(pathFor("future")));
+    press(KeyType::History);
+    ASSERT_EQ(session.mode(), SessionMode::History);
+    type("r");
+    EXPECT_EQ(session.message(), readOnlyNewerMessage());
+    EXPECT_EQ(store.files[pathFor("future")], newerFormatFile());
+}
+
+TEST_F(SessionFormatVersionTest, ANewerFormatCanStillBeReadSearchedAndJumpedThrough) {
+    store.files[pathFor("future")] = newerFormatFile();
+    ASSERT_TRUE(session.openDocument(pathFor("future")));
+    press(KeyType::JumpNext);
+    EXPECT_EQ(selected(), "hello");
+    press(KeyType::SaveExternal);  // a plain-text copy is allowed: it does not touch the document
+    EXPECT_EQ(session.mode(), SessionMode::NamePrompt);
+}
+
+TEST_F(SessionFormatVersionTest, ANewerFormatDoesNotTakeTheEditLockSoOthersCanReadItToo) {
+    store.files[pathFor("future")] = newerFormatFile();
+    ASSERT_TRUE(session.openDocument(pathFor("future")));
+    EXPECT_TRUE(store.locks.empty());
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("future")));
+    EXPECT_TRUE(other.readOnly());
+    EXPECT_EQ(other.message(), "Opened future read-only: it was saved by a newer bnote.");
+}
+
+TEST_F(SessionFormatVersionTest, OpeningAnotherDocumentAfterANewerOneCanEditAgain) {
+    store.files[pathFor("future")] = newerFormatFile();
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    ASSERT_TRUE(session.openDocument(pathFor("future")));
+    ASSERT_TRUE(session.readOnly());
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_FALSE(session.readOnly());
+    type("!");
+    EXPECT_EQ(editorText(), "hello world!");
+    EXPECT_EQ(session.message(), "");
+}
+
+TEST_F(SessionFormatVersionTest, ADocumentOpenElsewhereKeepsItsOwnReadOnlyMessage) {
+    type("hello");
+    saveAs("notes");
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    ASSERT_TRUE(other.readOnly());
+    EXPECT_EQ(other.message(), "Opened notes read-only: another session has it open.");
+    other.handle({KeyType::Char, U'x'});
+    EXPECT_EQ(other.message(), kReadOnlyMessage);
+}
+
