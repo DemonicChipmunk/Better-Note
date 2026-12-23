@@ -25,6 +25,10 @@ enum class SessionMode { Editing, NamePrompt, History, ConfirmExit, Recovery, Op
 enum class HistoryPane { Versions, Text };
 enum class SaveTarget { Internal, External };
 
+// How many copies of a document are kept from before its upgrades: the newest in "<name>.bnote.bak",
+// older ones in "<name>.bnote.bak.1", ".bak.2" and so on. Once they are all taken, the oldest goes.
+inline constexpr int kMaxUpgradeBackups = 5;
+
 // Text left behind by a session that closed without saving it, found at launch.
 struct RecoveryItem {
     std::string path;

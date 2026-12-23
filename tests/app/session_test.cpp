@@ -3224,6 +3224,98 @@ TEST_F(SessionUpgradeTest, WithoutABackupAnAutomaticUpgradeLeavesTheFileAlone) {
     EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
 }
 
+namespace {
+
+// An old-format document whose text is `text`, so that two of them are never the same bytes.
+std::string oldFileHolding(const std::string& text) {
+    return "BNOTE 1\nCURRENT " + std::to_string(text.size()) + "\n" + text + "VERSIONS 0\n";
+}
+
+}  // namespace
+
+TEST_F(SessionUpgradeTest, AnotherUpgradeKeepsTheEarlierBackupBesideTheNewOne) {
+    const std::string path = pathFor("old");
+    store.files[path] = oldFileHolding("first");
+    {
+        auto launch = nextLaunch();
+        ASSERT_TRUE(launch->openDocument(path));
+        launch->handle({KeyType::Char, U'y'});
+    }
+    ASSERT_EQ(store.files[path + ".bak"], oldFileHolding("first"));
+    // The file goes back to an old format, as when it was saved again by an older bnote.
+    store.files[path] = oldFileHolding("second");
+    auto launch = nextLaunch();
+    ASSERT_TRUE(launch->openDocument(path));
+    launch->handle({KeyType::Char, U'y'});
+    EXPECT_EQ(store.files[path + ".bak"], oldFileHolding("second"));
+    EXPECT_EQ(store.files[path + ".bak.1"], oldFileHolding("first"));
+    EXPECT_EQ(store.files.count(path + ".bak.2"), 0u);
+}
+
+TEST_F(SessionUpgradeTest, BackupsBuildUpToTheLimitAndThenOnlyTheOldestGoes) {
+    const std::string path = pathFor("old");
+    const int upgrades = bnote::kMaxUpgradeBackups + 2;
+    for (int i = 1; i <= upgrades; ++i) {
+        store.files[path] = oldFileHolding("version " + std::to_string(i));
+        auto launch = nextLaunch();
+        ASSERT_TRUE(launch->openDocument(path));
+        launch->handle({KeyType::Char, U'y'});
+        ASSERT_TRUE(isCurrentFormat("old")) << "upgrade " << i;
+    }
+    // The newest is ".bak", and each older one is one step further along.
+    EXPECT_EQ(store.files[path + ".bak"], oldFileHolding("version " + std::to_string(upgrades)));
+    for (int age = 1; age < bnote::kMaxUpgradeBackups; ++age) {
+        EXPECT_EQ(store.files[path + ".bak." + std::to_string(age)],
+                  oldFileHolding("version " + std::to_string(upgrades - age)))
+            << "age " << age;
+    }
+    EXPECT_EQ(store.files.count(path + ".bak." + std::to_string(bnote::kMaxUpgradeBackups)), 0u);
+    // Versions 1 and 2 are the two that no longer fit.
+    for (const auto& entry : store.files) {
+        EXPECT_NE(entry.second, oldFileHolding("version 1"));
+        EXPECT_NE(entry.second, oldFileHolding("version 2"));
+    }
+}
+
+TEST_F(SessionUpgradeTest, EachDocumentKeepsItsOwnBackups) {
+    store.files[pathFor("one")] = oldFileHolding("one");
+    store.files[pathFor("two")] = oldFileHolding("two");
+    for (const char* name : {"one", "two"}) {
+        auto launch = nextLaunch();
+        ASSERT_TRUE(launch->openDocument(pathFor(name)));
+        launch->handle({KeyType::Char, U'y'});
+    }
+    EXPECT_EQ(store.files[pathFor("one") + ".bak"], oldFileHolding("one"));
+    EXPECT_EQ(store.files[pathFor("two") + ".bak"], oldFileHolding("two"));
+    EXPECT_EQ(store.files.count(pathFor("one") + ".bak.1"), 0u);
+    EXPECT_EQ(store.files.count(pathFor("two") + ".bak.1"), 0u);
+}
+
+TEST_F(SessionUpgradeTest, AnEarlierBackupSurvivesWhenMovingItAlongFails) {
+    const std::string path = pathFor("old");
+    store.files[path] = oldFileHolding("first");
+    store.files[path + ".bak"] = oldFileHolding("kept");
+    store.failingPaths.insert(path + ".bak.1");  // where the earlier backup has to go
+    ASSERT_TRUE(session.openDocument(path));
+    type("y");
+    EXPECT_EQ(session.message(), "Could not upgrade old: its backup could not be written.");
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[path], oldFileHolding("first"));  // not upgraded
+    EXPECT_EQ(store.files[path + ".bak"], oldFileHolding("kept"));
+}
+
+TEST_F(SessionUpgradeTest, AGapAmongTheBackupsLosesNothing) {
+    const std::string path = pathFor("old");
+    store.files[path] = oldFileHolding("new");
+    store.files[path + ".bak"] = oldFileHolding("a");
+    store.files[path + ".bak.2"] = oldFileHolding("c");  // ".bak.1" was deleted by hand
+    ASSERT_TRUE(session.openDocument(path));
+    type("y");
+    EXPECT_EQ(store.files[path + ".bak"], oldFileHolding("new"));
+    EXPECT_EQ(store.files[path + ".bak.1"], oldFileHolding("a"));
+    EXPECT_EQ(store.files[path + ".bak.2"], oldFileHolding("c"));
+}
+
 TEST_F(SessionUpgradeTest, TheBackupIsNotListedAsADocument) {
     openOld();
     type("y");

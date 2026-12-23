@@ -26,9 +26,26 @@ std::string trimmed(const std::string& s) {
     return s.substr(b, e - b + 1);
 }
 
-// Where the copy of a document made before it is upgraded is kept: the same name plus ".bak", so
-// it is not mistaken for a document (those end in ".bnote").
-std::string backupPathFor(const std::string& documentPath) { return documentPath + ".bak"; }
+// Where a copy of a document made before it was upgraded is kept: the same name plus ".bak" for the
+// newest (age 0), ".bak.1" for the one before it, and so on. None of these ends in ".bnote", so
+// none is mistaken for a document.
+std::string backupPathFor(const std::string& documentPath, int age) {
+    return age == 0 ? documentPath + ".bak" : documentPath + ".bak." + std::to_string(age);
+}
+
+// Adds `bytes`, the file as it is about to be upgraded, as the newest backup of `path`. Each earlier
+// backup moves one place along first, oldest first, so every one is copied before the place it
+// takes is written over. Only the one past the limit is lost. A gap left by a deleted backup stays
+// a gap. False if any copy could not be made, in which case nothing that was kept is gone.
+bool addBackup(DocumentStore& store, const std::string& path, const std::string& bytes) {
+    for (int age = kMaxUpgradeBackups - 1; age >= 1; --age) {
+        const std::string newer = backupPathFor(path, age - 1);
+        if (!store.exists(newer)) continue;
+        std::string content;
+        if (!store.read(newer, content) || !store.write(backupPathFor(path, age), content)) return false;
+    }
+    return store.write(backupPathFor(path, 0), bytes);
+}
 
 bool isSeparator(char c) { return c == '\\' || c == '/'; }
 
@@ -447,9 +464,10 @@ void Session::offerUpgrade() {
 
 bool Session::upgradeCurrent() {
     // The old file is kept beside the new one, so an upgrade that turns out badly can be undone by
-    // hand. Nothing is rewritten unless the copy was made.
+    // hand. Backups from earlier upgrades are kept too (up to kMaxUpgradeBackups) and nothing is
+    // rewritten unless the new copy was made.
     std::string original;
-    if (!store_.read(internalPath_, original) || !store_.write(backupPathFor(internalPath_), original)) {
+    if (!store_.read(internalPath_, original) || !addBackup(store_, internalPath_, original)) {
         makeReadOnly(ReadOnlyReason::NotUpgraded);
         message_ = "Could not upgrade " + displayName(internalPath_) + ": its backup could not be written.";
         return false;

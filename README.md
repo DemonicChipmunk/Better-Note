@@ -136,8 +136,11 @@ Opening a document saved by an earlier bnote asks before it is touched:
 
 Before a document is rewritten, the old file is copied to `<name>.bnote.bak` in the same
 folder, so an upgrade can be undone by renaming it back (with an earlier bnote installed).
-If the copy cannot be made, the document is not upgraded and opens read-only. The copy is
-not listed as a document, and `--uninstall-clean` removes it with the rest of bnote's files.
+Earlier backups are not overwritten: each new one moves the previous ones along, to
+`<name>.bnote.bak.1`, `.bak.2` and so on, so `.bak` is always the newest. Up to five are kept;
+when there are five and another upgrade needs a place, the oldest is deleted.
+If the copy cannot be made, the document is not upgraded and opens read-only. The copies are
+not listed as documents, and `--uninstall-clean` removes them with the rest of bnote's files.
 
 A document that is open in another session is not asked about; it opens read-only as always.
 If the file cannot be rewritten it stays as it was and opens read-only. New documents are
