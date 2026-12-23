@@ -2,7 +2,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "bnote/version.h"
 
@@ -426,4 +429,108 @@ TEST(DocumentFileVersionTest, ANewerFormatStillHasToStartWithTheLayoutThisProgra
 
 TEST(DocumentFileVersionTest, ExtraBytesAreStillRefusedInTheCurrentFormat) {
     EXPECT_FALSE(parseDocument(serializeDocument({"abc", {}}) + "junk").has_value());
+}
+
+// ---- the layout each release wrote, kept so that changing it cannot go unnoticed ----
+//
+// Every file records the oldest bnote that can open it, and that line is only as good as the
+// person who last changed the layout and remembered to raise kOldestCompatibleVersion. These tests
+// make forgetting impossible: the exact bytes this program writes for one fixed document are
+// listed below for each (format, oldest) pair, and the pair in use has to match its entry byte for
+// byte. Change what serializeDocument writes and the entry for the current pair no longer matches.
+//
+// To change the layout on purpose:
+//   1. Decide whether a bnote that already exists can still read what you now write. If it cannot,
+//      raise kOldestCompatibleVersion (and kVersion) to the release that will ship the change.
+//      If it can, because the change only adds to the end and an older program may ignore it, raise
+//      kFormatVersion alone.
+//   2. Add a new entry below for the new pair.
+//   3. Leave every existing entry exactly as it is. They are what earlier releases wrote, and the
+//      last test checks that this program still opens each of them.
+
+namespace {
+
+struct WrittenLayout {
+    int format;
+    const char* oldest;  // "" for a format that did not record it
+    std::string bytes;
+};
+
+// The document the entries below hold: two versions and two highlights in different colors.
+StoredDocument layoutFixture() {
+    return StoredDocument{"hello world\nline two",
+                          {{1700000000, "hello"}, {1700000100, "hello world"}},
+                          {{0, 0, 0, 5, 3}, {1, 0, 1, 4, 1}}};
+}
+
+const std::vector<WrittenLayout>& writtenLayouts() {
+    static const std::vector<WrittenLayout> layouts = {
+        // Before documents recorded a format version or anything about compatibility. Highlights had
+        // no color then; they were all yellow (3).
+        {1, "",
+         "BNOTE 1\nCURRENT 20\nhello world\nline twoVERSIONS 2\nVERSION 0 1700000000 5\nhello"
+         "VERSION 1 1700000100 11\nhello worldHIGHLIGHTS 2\n0 0 0 5\n1 0 1 4\n"},
+        {2, "0.2.0",
+         "BNOTE 2\nOLDEST 0.2.0\nCURRENT 20\nhello world\nline twoVERSIONS 2\nVERSION 0 1700000000 5\nhello"
+         "VERSION 1 1700000100 11\nhello worldHIGHLIGHTS 2\n0 0 0 5 3\n1 0 1 4 1\n"},
+    };
+    return layouts;
+}
+
+const WrittenLayout* layoutFor(int format, const std::string& oldest) {
+    for (const WrittenLayout& layout : writtenLayouts()) {
+        if (layout.format == format && oldest == layout.oldest) return &layout;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST(DocumentFileLayoutTest, TheLayoutInUseHasAnEntryAndWritesExactlyThatEntry) {
+    const WrittenLayout* entry = layoutFor(kFormatVersion, kOldestCompatibleVersion);
+    ASSERT_NE(entry, nullptr) << "No entry for format " << kFormatVersion << ", oldest "
+                              << kOldestCompatibleVersion << ". Add one (see the note above).";
+    EXPECT_EQ(serializeDocument(layoutFixture()), entry->bytes)
+        << "serializeDocument no longer writes what it did for format " << kFormatVersion
+        << ", oldest " << kOldestCompatibleVersion << ". If the layout changed on purpose, an earlier bnote "
+        << "may not be able to read the new files: raise kOldestCompatibleVersion if so, or "
+        << "kFormatVersion if not, and add an entry (see the note above). Do not edit the old one.";
+}
+
+TEST(DocumentFileLayoutTest, EachEntryIsLabelledWithTheHeaderItHoldsAndNoPairRepeats) {
+    const std::vector<WrittenLayout>& layouts = writtenLayouts();
+    for (std::size_t i = 0; i < layouts.size(); ++i) {
+        const WrittenLayout& layout = layouts[i];
+        EXPECT_EQ(layout.bytes.rfind("BNOTE " + std::to_string(layout.format) + "\n", 0), 0u) << "entry " << i;
+        if (layout.format >= 2) {
+            EXPECT_NE(layout.bytes.find(std::string("OLDEST ") + layout.oldest + "\n"), std::string::npos)
+                << "entry " << i;
+        }
+        for (std::size_t j = 0; j < i; ++j) {
+            EXPECT_FALSE(layouts[j].format == layout.format && std::string(layouts[j].oldest) == layout.oldest)
+                << "entries " << j << " and " << i << " are for the same format and oldest version";
+        }
+    }
+}
+
+TEST(DocumentFileLayoutTest, ThisProgramStillOpensWhatEveryEarlierLayoutWrote) {
+    for (const WrittenLayout& layout : writtenLayouts()) {
+        SCOPED_TRACE("format " + std::to_string(layout.format) + ", oldest '" + layout.oldest + "'");
+        const std::optional<StoredDocument> parsed = parseDocument(layout.bytes);
+        ASSERT_TRUE(parsed.has_value());
+        const StoredDocument expected = layoutFixture();
+        EXPECT_EQ(parsed->format, layout.format);
+        EXPECT_EQ(parsed->current, expected.current);
+        ASSERT_EQ(parsed->versions.size(), expected.versions.size());
+        for (std::size_t i = 0; i < expected.versions.size(); ++i) {
+            EXPECT_EQ(parsed->versions[i].unixSeconds, expected.versions[i].unixSeconds);
+            EXPECT_EQ(parsed->versions[i].text, expected.versions[i].text);
+        }
+        // Highlights from before they had colors come back yellow, as they were.
+        ASSERT_EQ(parsed->highlights.size(), expected.highlights.size());
+        EXPECT_EQ(parsed->highlights[0], (StoredHighlight{0, 0, 0, 5, 3}));
+        EXPECT_EQ(parsed->highlights[1].startRow, 1);
+        EXPECT_EQ(parsed->highlights[1].endCol, 4);
+        EXPECT_EQ(parsed->highlights[1].color, layout.format == 1 ? 3 : 1);
+    }
 }
