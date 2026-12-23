@@ -26,6 +26,10 @@ std::string trimmed(const std::string& s) {
     return s.substr(b, e - b + 1);
 }
 
+// Where the copy of a document made before it is upgraded is kept: the same name plus ".bak", so
+// it is not mistaken for a document (those end in ".bnote").
+std::string backupPathFor(const std::string& documentPath) { return documentPath + ".bak"; }
+
 bool isSeparator(char c) { return c == '\\' || c == '/'; }
 
 // The separator a folder path uses: "/" for a Linux path, otherwise "\" (Windows).
@@ -442,6 +446,14 @@ void Session::offerUpgrade() {
 }
 
 bool Session::upgradeCurrent() {
+    // The old file is kept beside the new one, so an upgrade that turns out badly can be undone by
+    // hand. Nothing is rewritten unless the copy was made.
+    std::string original;
+    if (!store_.read(internalPath_, original) || !store_.write(backupPathFor(internalPath_), original)) {
+        makeReadOnly(ReadOnlyReason::NotUpgraded);
+        message_ = "Could not upgrade " + displayName(internalPath_) + ": its backup could not be written.";
+        return false;
+    }
     if (!writeDocument(internalPath_, editor_.text(), history_, editor_.highlights().all())) {
         makeReadOnly(ReadOnlyReason::NotUpgraded);
         message_ = "Could not upgrade " + displayName(internalPath_) + ": writing the file failed.";

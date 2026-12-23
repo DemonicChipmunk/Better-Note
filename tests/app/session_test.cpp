@@ -15,6 +15,7 @@
 #include "bnote/render/renderer.h"
 #include "bnote/storage/document_file.h"
 #include "bnote/storage/document_store.h"
+#include "bnote/storage/open_targets.h"
 #include "bnote/text/utf8.h"
 #include "bnote/version.h"
 #include "../support/environment.h"
@@ -3159,6 +3160,75 @@ TEST_F(SessionUpgradeTest, AFailedAutomaticUpgradeAlsoKeepsTheOldFile) {
     EXPECT_EQ(session.message(), "Could not upgrade old: writing the file failed.");
     EXPECT_TRUE(session.readOnly());
     EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, UpgradingKeepsTheOldFileAsABackupBesideIt) {
+    openOld("old", legacyHighlightFile());
+    type("y");
+    EXPECT_TRUE(isCurrentFormat("old"));
+    EXPECT_EQ(store.files[pathFor("old") + ".bak"], legacyHighlightFile());
+}
+
+TEST_F(SessionUpgradeTest, AnAutomaticUpgradeKeepsABackupToo) {
+    store.files[kSettingsPath] = "auto-upgrade yes\n";
+    session.setSettingsFile(kSettingsPath);
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_TRUE(isCurrentFormat("old"));
+    EXPECT_EQ(store.files[pathFor("old") + ".bak"], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, NoBackupIsMadeUnlessTheFileIsUpgraded) {
+    openOld();
+    type("n");
+    EXPECT_EQ(store.files.count(pathFor("old") + ".bak"), 0u);
+}
+
+TEST_F(SessionUpgradeTest, AFileAlreadyInTheCurrentFormatGetsNoBackup) {
+    openOld();
+    type("y");
+    store.files.erase(pathFor("old") + ".bak");
+    auto next = nextLaunch();
+    ASSERT_TRUE(next->openDocument(pathFor("old")));
+    EXPECT_EQ(store.files.count(pathFor("old") + ".bak"), 0u);
+}
+
+TEST_F(SessionUpgradeTest, TheBackupIsWrittenBeforeTheFileIsRewritten) {
+    openOld();
+    store.failingPaths.insert(pathFor("old"));  // the rewrite will fail
+    type("y");
+    EXPECT_EQ(store.files[pathFor("old") + ".bak"], beforeHighlightsFile());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, WithoutABackupTheFileIsNotUpgraded) {
+    openOld();
+    store.failingPaths.insert(pathFor("old") + ".bak");
+    type("y");
+    EXPECT_FALSE(asking());
+    EXPECT_EQ(session.message(), "Could not upgrade old: its backup could not be written.");
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+    type("x");
+    EXPECT_EQ(session.message(), kNotUpgradedNotice);
+}
+
+TEST_F(SessionUpgradeTest, WithoutABackupAnAutomaticUpgradeLeavesTheFileAlone) {
+    store.files[kSettingsPath] = "auto-upgrade yes\n";
+    session.setSettingsFile(kSettingsPath);
+    store.files[pathFor("old")] = beforeHighlightsFile();
+    store.failingPaths.insert(pathFor("old") + ".bak");
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_EQ(session.message(), "Could not upgrade old: its backup could not be written.");
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("old")], beforeHighlightsFile());
+}
+
+TEST_F(SessionUpgradeTest, TheBackupIsNotListedAsADocument) {
+    openOld();
+    type("y");
+    ASSERT_EQ(store.files.count(pathFor("old") + ".bak"), 1u);
+    EXPECT_FALSE(bnote::isInternalPath(pathFor("old") + ".bak"));
 }
 
 TEST_F(SessionUpgradeTest, AChoiceThatCannotBeRememberedStillUpgradesTheFile) {

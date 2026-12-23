@@ -134,6 +134,11 @@ Opening a document saved by an earlier bnote asks before it is touched:
 - **N** or **Esc** opens the document read-only and leaves the file exactly as it was, so
   earlier versions can still open it. You are asked again the next time you open it.
 
+Before a document is rewritten, the old file is copied to `<name>.bnote.bak` in the same
+folder, so an upgrade can be undone by renaming it back (with an earlier bnote installed).
+If the copy cannot be made, the document is not upgraded and opens read-only. The copy is
+not listed as a document, and `--uninstall-clean` removes it with the rest of bnote's files.
+
 A document that is open in another session is not asked about; it opens read-only as always.
 If the file cannot be rewritten it stays as it was and opens read-only. New documents are
 always saved in the current format, and plain text files are not affected.
