@@ -28,35 +28,32 @@ struct StoredHighlight {
     }
 };
 
-// The layout this program writes. Format 1 is every file from before documents recorded a format
-// ("BNOTE 1"), format 2 added the OLDEST line below the header.
+// The layout this program writes, the number on the first line of every file ("BNOTE 2"). A program
+// reads its own format and every earlier one, and refuses any later one: nothing in a file says
+// whether a later layout is safe to read, so it is not guessed at. Format 1 is every file from before
+// highlights had colors. Raise this whenever what serializeDocument writes changes; the tests that
+// hold the bytes of each format fail until it is raised.
 inline constexpr int kFormatVersion = 2;
-
-// The oldest bnote that can open what this program writes. Raise it, with kVersion, only when
-// the layout changes in a way earlier releases cannot read; files record it so that a program
-// too old to read one can say which release it needs.
-inline constexpr const char* kOldestCompatibleVersion = "0.2.0";
 
 struct StoredDocument {
     std::string current;
     std::vector<StoredVersion> versions;  // index 0 is the oldest
     std::vector<StoredHighlight> highlights = {};  // of `current`; the versions have none
     // The format the bytes were in when the document was read. Below kFormatVersion means the file was
-    // written by an older bnote; above it, by a newer one that said this program could still read it.
+    // written by an older bnote, and is rewritten in the current format when it is next saved.
     int format = kFormatVersion;
 };
 
 // Serializes to the internal format (length-prefixed blocks, never scanned).
 std::string serializeDocument(const StoredDocument& doc);
 
-// Returns nullopt on any malformed or truncated input, and for a file that says it needs a newer
-// bnote than this one (see versionNeededToOpen).
+// Returns nullopt on any malformed or truncated input, and for a file in a format newer than
+// kFormatVersion (see newerFormatOf).
 std::optional<StoredDocument> parseDocument(const std::string& bytes);
 
-// The oldest bnote version the file says it needs, when that is newer than this program. Only the
-// header is read, so a file in a layout this program does not know can still be told apart from a
-// damaged one. Returns nullopt when this program is new enough, or when the bytes are not a bnote
-// document that records a version.
-std::optional<std::string> versionNeededToOpen(const std::string& bytes);
+// The format number of the file, when that is newer than this program knows. Only the first line is
+// read, so a file in a layout this program cannot read can still be told apart from a damaged one.
+// Returns nullopt when this program knows the format, or when the bytes are not a bnote document.
+std::optional<int> newerFormatOf(const std::string& bytes);
 
 }  // namespace bnote

@@ -104,14 +104,14 @@ TEST(DocumentFileTest, LargePositionsRoundTrip) {
 
 TEST(DocumentFileTest, DocumentsWithoutHighlightsHaveNoHighlightsBlock) {
     const std::string bytes = serializeDocument({"abc", {{5, "x"}}});
-    EXPECT_EQ(bytes, "BNOTE 2\nOLDEST 0.2.0\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx");
+    EXPECT_EQ(bytes, "BNOTE 2\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx");
     EXPECT_EQ(bytes.find("HIGHLIGHTS"), std::string::npos);
 }
 
 TEST(DocumentFileTest, HighlightsAreWrittenAfterTheVersionsOneLineEach) {
     const std::string bytes = serializeDocument({"abc", {{5, "x"}}, {highlight(0, 1, 2, 3, 3), highlight(4, 0, 4, 9, 1)}});
     EXPECT_EQ(bytes,
-              "BNOTE 2\nOLDEST 0.2.0\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx"
+              "BNOTE 2\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx"
               "HIGHLIGHTS 2\n0 1 2 3 3\n4 0 4 9 1\n");
 }
 
@@ -232,7 +232,7 @@ TEST(DocumentFileTest, HighlightsWithDifferentColorsRoundTripInOrder) {
 
 TEST(DocumentFileTest, TheColorIsTheFifthNumberOnTheLine) {
     EXPECT_EQ(serializeDocument({"abc", {}, {highlight(0, 1, 0, 2, 5)}}),
-              "BNOTE 2\nOLDEST 0.2.0\nCURRENT 3\nabcVERSIONS 0\nHIGHLIGHTS 1\n0 1 0 2 5\n");
+              "BNOTE 2\nCURRENT 3\nabcVERSIONS 0\nHIGHLIGHTS 1\n0 1 0 2 5\n");
 }
 
 TEST(DocumentFileTest, RejectsAColorAboveSeven) {
@@ -316,11 +316,11 @@ TEST(DocumentFileLegacyTest, ALineWithMoreThanFiveNumbersIsStillRejected) {
     EXPECT_FALSE(parseDocument(withTail("HIGHLIGHTS 1\n0 0 0 1 3 4\n")).has_value());
 }
 
-// ---- the format version and the oldest bnote that can open a file ----
+// ---- the format number ----
 
 namespace {
 
-// A document in the current format, whose header lines are replaced by `header`.
+// A document in the current format, whose first line is replaced by `header`.
 std::string withHeader(const std::string& header) {
     const std::string bytes = serializeDocument({"abc", {{5, "x"}}});
     return header + bytes.substr(bytes.find("CURRENT"));
@@ -328,15 +328,14 @@ std::string withHeader(const std::string& header) {
 
 }  // namespace
 
-TEST(DocumentFileVersionTest, FilesStartWithTheirFormatAndTheOldestBnoteThatCanOpenThem) {
+TEST(DocumentFileVersionTest, FilesStartWithTheirFormatNumberAndNothingElseBeforeTheText) {
     const std::string bytes = serializeDocument({"abc", {}});
-    EXPECT_EQ(bytes.rfind("BNOTE 2\nOLDEST 0.2.0\nCURRENT 3\n", 0), 0u);
+    EXPECT_EQ(bytes.rfind("BNOTE 2\nCURRENT 3\n", 0), 0u);
     EXPECT_EQ(kFormatVersion, 2);
-    EXPECT_STREQ(kOldestCompatibleVersion, "0.2.0");
 }
 
 TEST(DocumentFileVersionTest, ThisProgramCanAlwaysOpenWhatItWrites) {
-    EXPECT_FALSE(versionNeededToOpen(serializeDocument({"abc", {}})).has_value());
+    EXPECT_FALSE(newerFormatOf(serializeDocument({"abc", {}})).has_value());
     const auto parsed = parseDocument(serializeDocument({"abc", {}}));
     ASSERT_TRUE(parsed.has_value());
     EXPECT_EQ(parsed->format, kFormatVersion);
@@ -347,104 +346,84 @@ TEST(DocumentFileVersionTest, AFileSaysWhichFormatItWasInWhenOpened) {
     EXPECT_EQ(parseDocument(serializeDocument({"abc", {}}))->format, 2);
 }
 
-TEST(DocumentFileVersionTest, TheOldestVersionMayBeOlderThanOrTheSameAsThisProgram) {
-    EXPECT_TRUE(parseDocument(withHeader("BNOTE 2\nOLDEST 0.1.0\n")).has_value());
-    EXPECT_TRUE(parseDocument(withHeader("BNOTE 2\nOLDEST 0.0.0\n")).has_value());
-    EXPECT_TRUE(parseDocument(withHeader(std::string("BNOTE 2\nOLDEST ") + kVersion + "\n")).has_value());
-    EXPECT_FALSE(versionNeededToOpen(withHeader(std::string("BNOTE 2\nOLDEST ") + kVersion + "\n")).has_value());
-}
-
-TEST(DocumentFileVersionTest, AFileThatNeedsANewerBnoteIsRefusedAndSaysWhich) {
-    const std::string bytes = withHeader("BNOTE 2\nOLDEST 9.9.9\n");
+TEST(DocumentFileVersionTest, AFileInANewerFormatIsRefusedAndSaysWhichFormatItIs) {
+    const std::string bytes = withHeader("BNOTE 3\n");
     EXPECT_FALSE(parseDocument(bytes).has_value());
-    ASSERT_TRUE(versionNeededToOpen(bytes).has_value());
-    EXPECT_EQ(*versionNeededToOpen(bytes), "9.9.9");
+    EXPECT_EQ(newerFormatOf(bytes), std::optional<int>(3));
 }
 
-TEST(DocumentFileVersionTest, OnlyTheNextPatchReleaseCountsAsNewer) {
-    EXPECT_TRUE(versionNeededToOpen(withHeader("BNOTE 2\nOLDEST 0.2.1\n")).has_value());
-    EXPECT_TRUE(versionNeededToOpen(withHeader("BNOTE 2\nOLDEST 0.10.0\n")).has_value());
-    EXPECT_TRUE(versionNeededToOpen(withHeader("BNOTE 2\nOLDEST 1.0.0\n")).has_value());
+TEST(DocumentFileVersionTest, ANewerFormatIsRefusedHoweverMuchOfItLooksFamiliar) {
+    // Nothing about a format this program does not know says it can be read safely, even when the
+    // start of it looks just like what this program writes.
+    const std::string additive = "BNOTE 9\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx"
+                                 "HIGHLIGHTS 1\n0 0 0 2 4\nSOMETHING FROM THE FUTURE 1\nmore\n";
+    EXPECT_FALSE(parseDocument(additive).has_value());
+    EXPECT_EQ(newerFormatOf(additive), std::optional<int>(9));
 }
 
 TEST(DocumentFileVersionTest, ANewerFileIsReportedEvenWhenTheRestOfItCannotBeRead) {
-    // The header is all a program needs to know it is too old, whatever the newer format puts after it.
-    EXPECT_EQ(versionNeededToOpen("BNOTE 7\nOLDEST 3.0.0\n\x01\x02 not a layout this program knows"),
-              std::optional<std::string>("3.0.0"));
-    EXPECT_FALSE(parseDocument("BNOTE 7\nOLDEST 3.0.0\n\x01\x02 not a layout this program knows").has_value());
+    // The first line is all a program needs to know it is too old, whatever the newer format puts after it.
+    const std::string bytes = "BNOTE 7\n\x01\x02 not a layout this program knows";
+    EXPECT_EQ(newerFormatOf(bytes), std::optional<int>(7));
+    EXPECT_FALSE(parseDocument(bytes).has_value());
 }
 
-TEST(DocumentFileVersionTest, FilesThatAreNotBnoteDocumentsNeedNoNewerVersion) {
-    EXPECT_FALSE(versionNeededToOpen("").has_value());
-    EXPECT_FALSE(versionNeededToOpen("NOT A BNOTE FILE").has_value());
-    EXPECT_FALSE(versionNeededToOpen("BNOTE 1\nCURRENT 0\nVERSIONS 0\n").has_value());  // before versions were recorded
-    EXPECT_FALSE(versionNeededToOpen("BNOTE 2\n").has_value());
-    EXPECT_FALSE(versionNeededToOpen("BNOTE 2\nOLDEST soon\n").has_value());
+TEST(DocumentFileVersionTest, OnlyAFormatBeyondTheOnesThisProgramKnowsIsNewer) {
+    EXPECT_FALSE(newerFormatOf(withHeader("BNOTE 1\n")).has_value());
+    EXPECT_FALSE(newerFormatOf(withHeader("BNOTE " + std::to_string(kFormatVersion) + "\n")).has_value());
+    EXPECT_EQ(newerFormatOf(withHeader("BNOTE " + std::to_string(kFormatVersion + 1) + "\n")),
+              std::optional<int>(kFormatVersion + 1));
+    EXPECT_EQ(newerFormatOf("BNOTE 2147483647\n"), std::optional<int>(2147483647));
 }
 
-TEST(DocumentFileVersionTest, AMissingOrBrokenOldestLineIsADamagedFile) {
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE 2\n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE 2\nOLDEST\n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE 2\nOLDEST 0.2\n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE 2\nOLDEST -0.2.0\n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE 2\nOLDEST 0.2.0 \n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE 2\nOLDEST 0.2.0")).has_value());
+TEST(DocumentFileVersionTest, FilesThatAreNotBnoteDocumentsAreNotReportedAsNewer) {
+    EXPECT_FALSE(newerFormatOf("").has_value());
+    EXPECT_FALSE(newerFormatOf("NOT A BNOTE FILE").has_value());
+    EXPECT_FALSE(newerFormatOf("BNOTE 1\nCURRENT 0\nVERSIONS 0\n").has_value());
+    EXPECT_FALSE(newerFormatOf("BNOTE 3").has_value());  // no line end
+    EXPECT_FALSE(newerFormatOf("BNOTE x\n").has_value());
 }
 
 TEST(DocumentFileVersionTest, FormatNumbersThatMakeNoSenseAreDamaged) {
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE 0\nOLDEST 0.2.0\n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE -2\nOLDEST 0.2.0\n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE x\nOLDEST 0.2.0\n")).has_value());
-    EXPECT_FALSE(parseDocument(withHeader("BNOTE \nOLDEST 0.2.0\n")).has_value());
+    for (const char* header : {"BNOTE 0\n", "BNOTE -2\n", "BNOTE x\n", "BNOTE \n", "BNOTE 2",
+                               "BNOTE 99999999999999999999\n", "BNOTE 2147483648\n"}) {
+        EXPECT_FALSE(parseDocument(withHeader(header)).has_value()) << header;
+        EXPECT_FALSE(newerFormatOf(withHeader(header)).has_value()) << header;
+    }
 }
 
-TEST(DocumentFileVersionTest, FormatOneHasNoOldestLineAndStillOpens) {
-    // Every file saved before this line existed is format 1 and has none.
+TEST(DocumentFileVersionTest, FormatOneHasNoLineAfterTheFormatNumber) {
     EXPECT_FALSE(parseDocument("BNOTE 1\nOLDEST 0.1.0\nCURRENT 3\nabcVERSIONS 0\n").has_value());
     EXPECT_TRUE(parseDocument("BNOTE 1\nCURRENT 3\nabcVERSIONS 0\n").has_value());
 }
 
-TEST(DocumentFileVersionTest, ANewerFormatThatStaysCompatibleIsReadAndTheRestIgnored) {
-    const std::string bytes = "BNOTE 9\nOLDEST 0.2.0\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 5 1\nx"
-                              "HIGHLIGHTS 1\n0 0 0 2 4\nSOMETHING FROM THE FUTURE 1\nmore\n";
-    const auto parsed = parseDocument(bytes);
+TEST(DocumentFileVersionTest, ALineOfOldestVersionFromADevelopmentBuildIsSkipped) {
+    // Builds made before the format number alone was used wrote "OLDEST <version>" under "BNOTE 2".
+    // No release did, but documents saved by those builds still have to open.
+    const auto parsed = parseDocument(withHeader("BNOTE 2\nOLDEST 0.2.0\n"));
     ASSERT_TRUE(parsed.has_value());
-    EXPECT_EQ(parsed->format, 9);
+    EXPECT_EQ(parsed->format, 2);
     EXPECT_EQ(parsed->current, "abc");
-    ASSERT_EQ(parsed->versions.size(), 1u);
-    EXPECT_EQ(parsed->highlights, (std::vector<StoredHighlight>{highlight(0, 0, 0, 2, 4)}));
-}
-
-TEST(DocumentFileVersionTest, ANewerFormatWithNothingAfterTheVersionsIsReadToo) {
-    const auto parsed = parseDocument("BNOTE 3\nOLDEST 0.2.0\nCURRENT 3\nabcVERSIONS 0\nsome new block\n");
-    ASSERT_TRUE(parsed.has_value());
-    EXPECT_EQ(parsed->format, 3);
-    EXPECT_TRUE(parsed->highlights.empty());
-}
-
-TEST(DocumentFileVersionTest, ANewerFormatStillHasToStartWithTheLayoutThisProgramKnows) {
-    EXPECT_FALSE(parseDocument("BNOTE 3\nOLDEST 0.2.0\nsurprise").has_value());
-    EXPECT_FALSE(parseDocument("BNOTE 3\nOLDEST 0.2.0\nCURRENT 99\nabc").has_value());
+    EXPECT_TRUE(parseDocument(withHeader("BNOTE 2\nOLDEST 99.0.0\n")).has_value());  // whatever it says
+    EXPECT_FALSE(parseDocument(withHeader("BNOTE 2\nOLDEST 0.2.0")).has_value());    // no line end
 }
 
 TEST(DocumentFileVersionTest, ExtraBytesAreStillRefusedInTheCurrentFormat) {
     EXPECT_FALSE(parseDocument(serializeDocument({"abc", {}}) + "junk").has_value());
 }
 
-// ---- the layout each release wrote, kept so that changing it cannot go unnoticed ----
+// ---- the layout each format has, kept so that changing it cannot go unnoticed ----
 //
-// Every file records the oldest bnote that can open it, and that line is only as good as the
-// person who last changed the layout and remembered to raise kOldestCompatibleVersion. These tests
-// make forgetting impossible: the exact bytes this program writes for one fixed document are
-// listed below for each (format, oldest) pair, and the pair in use has to match its entry byte for
-// byte. Change what serializeDocument writes and the entry for the current pair no longer matches.
+// A file says only which format it is in, and a program refuses any format newer than the ones it
+// knows. That is only as good as the person who last changed the layout and remembered to raise
+// kFormatVersion. These tests make forgetting impossible: the exact bytes this program writes for one
+// fixed document are listed below for each format, and the format in use has to match its entry byte
+// for byte. Change what serializeDocument writes and the entry for the current format stops matching.
 //
 // To change the layout on purpose:
-//   1. Decide whether a bnote that already exists can still read what you now write. If it cannot,
-//      raise kOldestCompatibleVersion (and kVersion) to the release that will ship the change.
-//      If it can, because the change only adds to the end and an older program may ignore it, raise
-//      kFormatVersion alone.
-//   2. Add a new entry below for the new pair.
+//   1. Raise kFormatVersion. Every change counts, including one that only adds to the end: a program
+//      that does not know the new number refuses the file, which is what keeps it from misreading it.
+//   2. Add an entry below for the new format.
 //   3. Leave every existing entry exactly as it is. They are what earlier releases wrote, and the
 //      last test checks that this program still opens each of them.
 
@@ -452,7 +431,6 @@ namespace {
 
 struct WrittenLayout {
     int format;
-    const char* oldest;  // "" for a format that did not record it
     std::string bytes;
 };
 
@@ -463,59 +441,47 @@ StoredDocument layoutFixture() {
                           {{0, 0, 0, 5, 3}, {1, 0, 1, 4, 1}}};
 }
 
+// One entry for each format, in order, starting from 1.
 const std::vector<WrittenLayout>& writtenLayouts() {
     static const std::vector<WrittenLayout> layouts = {
-        // Before documents recorded a format version or anything about compatibility. Highlights had
-        // no color then; they were all yellow (3).
-        {1, "",
+        // Before documents recorded anything but "BNOTE 1". Highlights had no color then; they were
+        // all yellow (3).
+        {1,
          "BNOTE 1\nCURRENT 20\nhello world\nline twoVERSIONS 2\nVERSION 0 1700000000 5\nhello"
          "VERSION 1 1700000100 11\nhello worldHIGHLIGHTS 2\n0 0 0 5\n1 0 1 4\n"},
-        {2, "0.2.0",
-         "BNOTE 2\nOLDEST 0.2.0\nCURRENT 20\nhello world\nline twoVERSIONS 2\nVERSION 0 1700000000 5\nhello"
+        {2,
+         "BNOTE 2\nCURRENT 20\nhello world\nline twoVERSIONS 2\nVERSION 0 1700000000 5\nhello"
          "VERSION 1 1700000100 11\nhello worldHIGHLIGHTS 2\n0 0 0 5 3\n1 0 1 4 1\n"},
     };
     return layouts;
 }
 
-const WrittenLayout* layoutFor(int format, const std::string& oldest) {
-    for (const WrittenLayout& layout : writtenLayouts()) {
-        if (layout.format == format && oldest == layout.oldest) return &layout;
-    }
-    return nullptr;
-}
-
 }  // namespace
 
-TEST(DocumentFileLayoutTest, TheLayoutInUseHasAnEntryAndWritesExactlyThatEntry) {
-    const WrittenLayout* entry = layoutFor(kFormatVersion, kOldestCompatibleVersion);
-    ASSERT_NE(entry, nullptr) << "No entry for format " << kFormatVersion << ", oldest "
-                              << kOldestCompatibleVersion << ". Add one (see the note above).";
-    EXPECT_EQ(serializeDocument(layoutFixture()), entry->bytes)
+TEST(DocumentFileLayoutTest, TheFormatInUseHasAnEntryAndWritesExactlyThatEntry) {
+    const std::vector<WrittenLayout>& layouts = writtenLayouts();
+    ASSERT_GE(kFormatVersion, 1);
+    ASSERT_LE(static_cast<std::size_t>(kFormatVersion), layouts.size())
+        << "No entry for format " << kFormatVersion << ". Add one (see the note above).";
+    EXPECT_EQ(serializeDocument(layoutFixture()), layouts[kFormatVersion - 1].bytes)
         << "serializeDocument no longer writes what it did for format " << kFormatVersion
-        << ", oldest " << kOldestCompatibleVersion << ". If the layout changed on purpose, an earlier bnote "
-        << "may not be able to read the new files: raise kOldestCompatibleVersion if so, or "
-        << "kFormatVersion if not, and add an entry (see the note above). Do not edit the old one.";
+        << ". If the layout changed on purpose, raise kFormatVersion and add an entry (see the note above). "
+        << "Do not edit the old one.";
 }
 
-TEST(DocumentFileLayoutTest, EachEntryIsLabelledWithTheHeaderItHoldsAndNoPairRepeats) {
+TEST(DocumentFileLayoutTest, ThereIsOneEntryForEachFormatAndNoneBeyondTheCurrentOne) {
     const std::vector<WrittenLayout>& layouts = writtenLayouts();
+    EXPECT_EQ(layouts.size(), static_cast<std::size_t>(kFormatVersion));
     for (std::size_t i = 0; i < layouts.size(); ++i) {
-        const WrittenLayout& layout = layouts[i];
-        EXPECT_EQ(layout.bytes.rfind("BNOTE " + std::to_string(layout.format) + "\n", 0), 0u) << "entry " << i;
-        if (layout.format >= 2) {
-            EXPECT_NE(layout.bytes.find(std::string("OLDEST ") + layout.oldest + "\n"), std::string::npos)
-                << "entry " << i;
-        }
-        for (std::size_t j = 0; j < i; ++j) {
-            EXPECT_FALSE(layouts[j].format == layout.format && std::string(layouts[j].oldest) == layout.oldest)
-                << "entries " << j << " and " << i << " are for the same format and oldest version";
-        }
+        EXPECT_EQ(layouts[i].format, static_cast<int>(i) + 1) << "entry " << i;
+        EXPECT_EQ(layouts[i].bytes.rfind("BNOTE " + std::to_string(layouts[i].format) + "\n", 0), 0u)
+            << "entry " << i;
     }
 }
 
-TEST(DocumentFileLayoutTest, ThisProgramStillOpensWhatEveryEarlierLayoutWrote) {
+TEST(DocumentFileLayoutTest, ThisProgramStillOpensWhatEveryEarlierFormatWrote) {
     for (const WrittenLayout& layout : writtenLayouts()) {
-        SCOPED_TRACE("format " + std::to_string(layout.format) + ", oldest '" + layout.oldest + "'");
+        SCOPED_TRACE("format " + std::to_string(layout.format));
         const std::optional<StoredDocument> parsed = parseDocument(layout.bytes);
         ASSERT_TRUE(parsed.has_value());
         const StoredDocument expected = layoutFixture();

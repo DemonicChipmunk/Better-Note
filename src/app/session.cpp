@@ -9,7 +9,6 @@
 #include "bnote/storage/document_file.h"
 #include "bnote/storage/recent_files.h"
 #include "bnote/text/utf8.h"
-#include "bnote/version.h"
 
 namespace bnote {
 
@@ -151,7 +150,6 @@ void Session::makeReadOnly(ReadOnlyReason reason) {
 
 std::string Session::readOnlyNotice() const {
     switch (readOnlyReason_) {
-    case ReadOnlyReason::NewerFormat: return "Read-only: this file was saved by a newer bnote.";
     case ReadOnlyReason::NotUpgraded: return "Read-only: this file is in an older format and was not upgraded.";
     case ReadOnlyReason::OtherSession: break;
     }
@@ -403,9 +401,9 @@ bool Session::openDocument(const std::string& path) {
     }
     bool olderFormat = false;  // a bnote document in a format this version no longer writes
     if (isInternalPath(path)) {
-        if (const std::optional<std::string> needed = versionNeededToOpen(bytes)) {
-            message_ = "Could not open " + displayName(path) + ": it needs bnote " + *needed +
-                       " or newer (this is " + kVersion + ").";
+        if (const std::optional<int> newer = newerFormatOf(bytes)) {
+            message_ = "Could not open " + displayName(path) + ": it was saved by a newer bnote (file format " +
+                       std::to_string(*newer) + "; this one reads up to " + std::to_string(kFormatVersion) + ").";
             return false;
         }
         const std::optional<StoredDocument> doc = parseDocument(bytes);
@@ -414,11 +412,7 @@ bool Session::openDocument(const std::string& path) {
             return false;
         }
         olderFormat = doc->format < kFormatVersion;
-        if (doc->format > kFormatVersion) {
-            makeReadOnly(ReadOnlyReason::NewerFormat);
-        } else {
-            acquireLock(path);
-        }
+        acquireLock(path);
         editor_.setText(doc->current);
         editor_.setHighlights(fromStored(doc->highlights));
         history_ = VersionHistory(doc->versions);
@@ -443,9 +437,7 @@ bool Session::openDocument(const std::string& path) {
     mode_ = SessionMode::Editing;
     rememberRecent(path);
     if (readOnly_) {
-        message_ = "Opened " + displayName(path) + " read-only: " +
-                   (readOnlyReason_ == ReadOnlyReason::NewerFormat ? "it was saved by a newer bnote."
-                                                                   : "another session has it open.");
+        message_ = "Opened " + displayName(path) + " read-only: another session has it open.";
     } else if (olderFormat) {
         offerUpgrade();
     } else {

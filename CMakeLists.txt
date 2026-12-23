@@ -62,7 +62,6 @@ add_library(bnote_core STATIC
     src/storage/open_targets.cpp
     src/storage/recent_files.cpp
     src/storage/settings.cpp
-    src/storage/version_number.cpp
     src/terminal/console_keys.cpp
     src/text/utf8.cpp
 )
@@ -112,7 +111,6 @@ if(BNOTE_BUILD_TESTS)
         tests/storage/open_targets_test.cpp
         tests/storage/recent_files_test.cpp
         tests/storage/settings_test.cpp
-        tests/storage/version_number_test.cpp
         tests/terminal/console_keys_test.cpp
         tests/text/utf8_test.cpp
     )

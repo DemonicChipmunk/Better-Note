@@ -112,12 +112,11 @@ that way, and highlights saved before colors existed open as yellow, which is ho
 looked. Nothing is rewritten just by opening a file; the next time the document is saved it
 is written in the current format.
 
-Every document records the oldest version of bnote that can open it (`bnote --version` shows
-yours). A document saved by this version needs 0.2.0 or newer, so earlier versions report it
-as damaged. If you open a document that needs a newer bnote than yours, bnote says which
-version it needs and leaves the file alone. A document written in a newer file layout that
-your version can still read opens read-only, so that saving it cannot lose what your version
-does not know about.
+Every document records the number of its file format on its first line (`BNOTE 2`). A bnote
+reads its own format and every earlier one, and writes only its own. Documents saved by this
+version are in format 2, so 0.1.2 and earlier report them as damaged. If you open a document
+saved in a newer format than yours, bnote names the format, says it was saved by a newer
+bnote, and leaves the file alone; install a newer bnote to open it.
 
 ### Upgrading older documents
 

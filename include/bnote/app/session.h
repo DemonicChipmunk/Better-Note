@@ -157,7 +157,7 @@ private:
     void acquireLock(const std::string& path);  // for a document just opened
     void releaseLock();
     // Why the document is read-only, and what the refusal to edit it says.
-    enum class ReadOnlyReason { OtherSession, NewerFormat, NotUpgraded };
+    enum class ReadOnlyReason { OtherSession, NotUpgraded };
     void makeReadOnly(ReadOnlyReason reason);
     std::string readOnlyNotice() const;
     // A document in an older file format was just opened and may be written: upgrades it at once if the
