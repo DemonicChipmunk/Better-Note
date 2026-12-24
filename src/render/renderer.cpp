@@ -189,10 +189,34 @@ std::string renderOpenPicker(const Session& session, std::size_t height, std::si
     return out;
 }
 
+// The short reason shown after a version in the history list; none for a version whose reason is unknown.
+const char* reasonTag(VersionTrigger trigger) {
+    switch (trigger) {
+        case VersionTrigger::Manual: return "save";
+        case VersionTrigger::Close: return "close";
+        case VersionTrigger::Characters: return "chars";
+        case VersionTrigger::Time: return "time";
+        case VersionTrigger::Revert: return "revert";
+        case VersionTrigger::Unknown: break;
+    }
+    return "";
+}
+
+constexpr std::size_t kReasonWidth = 6;  // the longest tag, "revert"
+constexpr std::size_t kReasonGap = 2;    // between a row's time and its tag
+
 std::string renderHistory(const Session& session, std::size_t height, std::size_t cols) {
     const VersionHistory& history = session.history();
     const std::size_t count = history.size();
-    const std::size_t leftWidth = cols / 2;
+
+    // A row is "> Version N  YYYY-MM-DD HH:MM:SS UTC", and the reason tag follows in one column, at the
+    // end of the widest row, so the tags line up. The list is half the screen, and wider when the tags
+    // need it, up to three fifths; on a screen too narrow for that the tags are left out.
+    const std::size_t numberDigits = std::to_string(std::max<std::size_t>(count, 1)).size();
+    const std::size_t timeEnd = 2 + 8 + numberDigits + 2 + 19 + 4;
+    const std::size_t reasonColumn = timeEnd + kReasonGap;
+    const std::size_t leftWidth = std::max(cols / 2, std::min(reasonColumn + kReasonWidth, cols * 3 / 5));
+    const bool showReasons = reasonColumn + kReasonWidth <= leftWidth;
     const std::size_t rightWidth = cols > leftWidth + 1 ? cols - leftWidth - 1 : 0;
 
     // Screen position 0 is the newest version; Session indices are oldest first.
@@ -214,9 +238,13 @@ std::string renderHistory(const Session& session, std::size_t height, std::size_
         if (count == 0) {
             if (row == 0) left = "No versions yet.";
         } else if (pos < count) {
+            const StoredVersion& version = history.at(count - 1 - pos);
             left = (pos == selectedPos ? "> " : "  ") + std::string("Version ") +
-                   std::to_string(count - pos) + "  " +
-                   formatUtc(history.at(count - 1 - pos).unixSeconds) + " UTC";
+                   std::to_string(count - pos) + "  " + formatUtc(version.unixSeconds) + " UTC";
+            const std::string tag = reasonTag(version.trigger);
+            if (showReasons && !tag.empty()) {
+                left = padded(left, reasonColumn) + tag;
+            }
         }
         out += padded(left, leftWidth);
         out += '|';

@@ -223,6 +223,7 @@ protected:
         session.editor().setViewSize(rows - 1, cols);
         return bnote::renderSession(session, {rows, cols});
     }
+    void openHistoryWith(const std::vector<bnote::VersionTrigger>& reasons);
 
     std::optional<std::string> oldStorageRoot_;
     FakeStore store;
@@ -356,6 +357,83 @@ TEST_F(RendererSessionTest, HistoryRowShowsVersionTimeInUtc) {
     timed.editor().setViewSize(9, 80);
     const std::string frame = bnote::renderSession(timed, {10, 80});
     EXPECT_NE(frame.find("1970-01-01 00:00:00 UTC"), std::string::npos);
+}
+
+// Opens a stored document whose versions have the given reasons (oldest first) and shows its history.
+void RendererSessionTest::openHistoryWith(const std::vector<bnote::VersionTrigger>& reasons) {
+    std::vector<bnote::StoredVersion> versions;
+    std::int64_t at = 0;
+    for (bnote::VersionTrigger reason : reasons) versions.push_back({at += 60, "text", reason});
+    const std::optional<std::string> path = bnote::internalPathFor("notes");
+    ASSERT_TRUE(path.has_value());
+    store.files[*path] = bnote::serializeDocument({"now", versions});
+    ASSERT_TRUE(session.openDocument(*path));
+    press(bnote::KeyType::History);
+    ASSERT_EQ(session.mode(), bnote::SessionMode::History);
+}
+
+TEST_F(RendererSessionTest, HistoryRowsShowTheReasonEachVersionWasSaved) {
+    using bnote::VersionTrigger;
+    openHistoryWith({VersionTrigger::Manual, VersionTrigger::Close, VersionTrigger::Characters,
+                     VersionTrigger::Time, VersionTrigger::Revert});
+    const std::string frame = draw(10, 80);
+    // Newest first: the revert is version 5.
+    const std::size_t revert = frame.find("UTC  revert");
+    const std::size_t time = frame.find("UTC  time");
+    const std::size_t chars = frame.find("UTC  chars");
+    const std::size_t close = frame.find("UTC  close");
+    const std::size_t save = frame.find("UTC  save");
+    ASSERT_NE(revert, std::string::npos);
+    ASSERT_NE(time, std::string::npos);
+    ASSERT_NE(chars, std::string::npos);
+    ASSERT_NE(close, std::string::npos);
+    ASSERT_NE(save, std::string::npos);
+    EXPECT_LT(revert, time);
+    EXPECT_LT(time, chars);
+    EXPECT_LT(chars, close);
+    EXPECT_LT(close, save);
+}
+
+TEST_F(RendererSessionTest, HistoryReasonsLineUpInOneColumn) {
+    using bnote::VersionTrigger;
+    std::vector<VersionTrigger> reasons(10, VersionTrigger::Manual);  // versions 1 to 10: two digit numbers
+    reasons[0] = VersionTrigger::Close;
+    openHistoryWith(reasons);
+    const std::string frame = draw(12, 80);
+    // The column of the tag, counted from the row's start; the first row is skipped because the frame
+    // opens with cursor escape codes in front of it.
+    const std::size_t secondRow = frame.find("\r\n") + 2;
+    auto columnOf = [&](const std::string& tag) {
+        const std::size_t at = frame.find(tag, secondRow);
+        const std::size_t rowStart = frame.rfind("\r\n", at);
+        return at - (rowStart + 2);
+    };
+    // Version 1 has a one digit number and version 10 two, yet their tags start in the same column.
+    ASSERT_NE(frame.find("close"), std::string::npos);
+    ASSERT_NE(frame.find("save"), std::string::npos);
+    EXPECT_EQ(columnOf("close"), columnOf("save"));
+}
+
+TEST_F(RendererSessionTest, HistoryRowOfUnknownReasonHasNoTag) {
+    using bnote::VersionTrigger;
+    openHistoryWith({VersionTrigger::Unknown, VersionTrigger::Manual});
+    const std::string frame = draw(10, 80);
+    EXPECT_NE(frame.find("UTC  save"), std::string::npos);
+    const std::size_t versionOne = frame.find("Version 1");
+    ASSERT_NE(versionOne, std::string::npos);
+    const std::size_t utc = frame.find(" UTC", versionOne);
+    ASSERT_NE(utc, std::string::npos);
+    const std::size_t divider = frame.find('|', utc);
+    ASSERT_NE(divider, std::string::npos);
+    EXPECT_EQ(frame.substr(utc + 4, divider - (utc + 4)).find_first_not_of(' '), std::string::npos);  // only padding
+}
+
+TEST_F(RendererSessionTest, HistoryDropsTheReasonBeforeCuttingTheTimeOnANarrowScreen) {
+    using bnote::VersionTrigger;
+    openHistoryWith({VersionTrigger::Manual});
+    const std::string frame = draw(10, 60);
+    EXPECT_NE(frame.find("1970-01-01 00:01:00 UTC"), std::string::npos);
+    EXPECT_EQ(frame.find("save"), std::string::npos);
 }
 
 TEST_F(RendererSessionTest, PromptKeepsErrorMessageVisibleOnBottomRow) {

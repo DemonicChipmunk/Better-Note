@@ -29,7 +29,7 @@ irm https://raw.githubusercontent.com/DemonicChipmunk/Better-Note/master/scripts
 | Ctrl+W         | Turn line wrapping on or off    |
 | F2             | Save (a new document asks for a name first); Ctrl+S also works where the terminal passes it on |
 | F12            | Save a plain-text copy to a path you choose (replaces Ctrl+Shift+S) |
-| Ctrl+R         | Open version history: Tab moves between the version list and the text, Up/Down select a version or scroll the text, `r` reverts, `t` switches between the changes and the whole version, Esc closes |
+| Ctrl+R         | Open version history: each version in the list shows why it was recorded (`save`, `close`, `chars`, `time` or `revert`; nothing for versions from older files), Tab moves between the version list and the text, Up/Down select a version or scroll the text, `r` reverts, `t` switches between the changes and the whole version, Esc closes |
 | Ctrl+F         | Find text: type to search as you go, Enter goes to the next match (wraps to the top), Esc finishes |
 | F4             | Highlight the selected text (yellow); hold F4 and press `r`, `g` and `b` to choose its color, or Backspace to remove the highlight |
 | F3 / Shift+F3  | Jump to the next or previous highlight and select it (wraps around); hold F3 and press `r`, `g` and `b` to jump only between highlights of one color, `a` for all colors again |
