@@ -239,6 +239,10 @@ The script downloads the latest release of `bnote.exe`, copies it to
 `%LOCALAPPDATA%\Programs\bnote`, and adds that folder to your user PATH. No
 administrator rights are needed. Open a new terminal afterwards and run `bnote --help`.
 
+When updating an existing install, the script first asks you to close any running bnote
+instances, then copies the old program to `bnote.exe.bak` in the same folder before
+installing the new one. To roll back, copy `bnote.exe.bak` over `bnote.exe`.
+
 To install without changing your PATH, save the script and run it with `-NoPath`:
 
 ```powershell

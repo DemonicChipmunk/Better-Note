@@ -6,6 +6,9 @@
     Downloads the newest bnote release from
     https://github.com/DemonicChipmunk/Better-Note/releases/latest/download/, copies
     bnote.exe to %LOCALAPPDATA%\Programs\bnote, and adds that folder to the user PATH.
+    If bnote is already installed, the old program is first copied to bnote.exe.bak in
+    that folder. If any bnote instance is running, the script asks for it to be closed
+    and waits before replacing anything.
     No administrator rights are needed. Open a new terminal afterwards so the PATH change
     is picked up.
 
@@ -31,6 +34,7 @@ $downloadBase = 'https://github.com/DemonicChipmunk/Better-Note/releases/latest/
 $releaseApi   = 'https://api.github.com/repos/DemonicChipmunk/Better-Note/releases/latest'
 $installDir   = Join-Path $env:LOCALAPPDATA 'Programs\bnote'
 $exeTarget    = Join-Path $installDir 'bnote.exe'
+$exeBackup    = Join-Path $installDir 'bnote.exe.bak'
 
 function Get-PathEntries {
     $value = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -40,6 +44,34 @@ function Get-PathEntries {
 
 function Same-Folder([string]$a, [string]$b) {
     return $a.TrimEnd('\') -ieq $b.TrimEnd('\')
+}
+
+function Get-BnoteProcesses {
+    return @(Get-Process -Name 'bnote' -ErrorAction SilentlyContinue)
+}
+
+# Replacing bnote.exe fails while a copy is running, so ask for every instance to be
+# closed and check again until none is left (or the user cancels).
+function Wait-ForBnoteToClose {
+    while ($true) {
+        $running = Get-BnoteProcesses
+        if ($running.Count -eq 0) { return }
+
+        Write-Host ''
+        Write-Host "bnote is running ($($running.Count) instance(s)). Please close it:" -ForegroundColor Yellow
+        foreach ($p in $running) {
+            $where = if ($p.Path) { $p.Path } else { 'path unavailable' }
+            Write-Host "  PID $($p.Id)  $where"
+        }
+        try {
+            $answer = Read-Host 'Press Enter once they are closed to continue, or type Q to cancel'
+        } catch {
+            throw 'bnote is running and cannot be asked about it here. Close it and run the installer again.'
+        }
+        if ($answer -match '^\s*q') {
+            throw 'Cancelled because bnote is still running. Nothing was installed.'
+        }
+    }
 }
 
 # The release names its file with the version (for example bnote-0.1.2.exe), so the
@@ -66,8 +98,28 @@ try {
         throw 'The download did not run as bnote. Nothing was installed.'
     }
 
+    # Only now, with a good download in hand, bother the user about running copies.
+    Wait-ForBnoteToClose
+
     New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-    Copy-Item -Path $temp -Destination $exeTarget -Force
+
+    # Keep the old program so a bad update can be undone.
+    $backedUp = $false
+    if (Test-Path -LiteralPath $exeTarget) {
+        Copy-Item -LiteralPath $exeTarget -Destination $exeBackup -Force
+        $backedUp = $true
+        Write-Host "Backed up the existing program to $exeBackup"
+    }
+
+    try {
+        Copy-Item -LiteralPath $temp -Destination $exeTarget -Force
+    } catch {
+        if ($backedUp) {
+            Copy-Item -LiteralPath $exeBackup -Destination $exeTarget -Force -ErrorAction SilentlyContinue
+            Write-Warning 'The install failed, so the previous bnote.exe was put back.'
+        }
+        throw
+    }
 } finally {
     Remove-Item -Path $temp -Force -ErrorAction SilentlyContinue
 }
