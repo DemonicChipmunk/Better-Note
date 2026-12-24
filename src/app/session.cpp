@@ -25,6 +25,27 @@ std::string trimmed(const std::string& s) {
     return s.substr(b, e - b + 1);
 }
 
+// Where a copy of a document made before it was upgraded is kept: the same name plus ".bak" for the
+// newest (age 0), ".bak.1" for the one before it, and so on. None of these ends in ".bnote", so
+// none is mistaken for a document.
+std::string backupPathFor(const std::string& documentPath, int age) {
+    return age == 0 ? documentPath + ".bak" : documentPath + ".bak." + std::to_string(age);
+}
+
+// Adds `bytes`, the file as it is about to be upgraded, as the newest backup of `path`. Each earlier
+// backup moves one place along first, oldest first, so every one is copied before the place it
+// takes is written over. Only the one past the limit is lost. A gap left by a deleted backup stays
+// a gap. False if any copy could not be made, in which case nothing that was kept is gone.
+bool addBackup(DocumentStore& store, const std::string& path, const std::string& bytes) {
+    for (int age = kMaxUpgradeBackups - 1; age >= 1; --age) {
+        const std::string newer = backupPathFor(path, age - 1);
+        if (!store.exists(newer)) continue;
+        std::string content;
+        if (!store.read(newer, content) || !store.write(backupPathFor(path, age), content)) return false;
+    }
+    return store.write(backupPathFor(path, 0), bytes);
+}
+
 bool isSeparator(char c) { return c == '\\' || c == '/'; }
 
 // The separator a folder path uses: "/" for a Linux path, otherwise "\" (Windows).
@@ -46,6 +67,30 @@ std::vector<std::string> splitLines(const std::string& text) {
         start = end + 1;
     }
     return lines;
+}
+
+// The highlights as they are written in a document file, and back.
+std::vector<StoredHighlight> toStored(const std::vector<Highlight>& highlights) {
+    std::vector<StoredHighlight> stored;
+    stored.reserve(highlights.size());
+    for (const Highlight& h : highlights) {
+        stored.push_back({static_cast<std::int64_t>(h.range.start.row),
+                          static_cast<std::int64_t>(h.range.start.col),
+                          static_cast<std::int64_t>(h.range.end.row),
+                          static_cast<std::int64_t>(h.range.end.col), h.color});
+    }
+    return stored;
+}
+
+std::vector<Highlight> fromStored(const std::vector<StoredHighlight>& stored) {
+    std::vector<Highlight> highlights;
+    highlights.reserve(stored.size());
+    for (const StoredHighlight& h : stored) {
+        highlights.push_back({{{static_cast<std::size_t>(h.startRow), static_cast<std::size_t>(h.startCol)},
+                               {static_cast<std::size_t>(h.endRow), static_cast<std::size_t>(h.endCol)}},
+                              static_cast<HighlightColor>(h.color)});
+    }
+    return highlights;
 }
 
 // True if `path` ends in ".bnote", ignoring ASCII case.
@@ -93,7 +138,23 @@ bool Session::claim(const std::string& path) {
 void Session::acquireLock(const std::string& path) {
     releaseLock();
     readOnly_ = !store_.tryLock(path);
+    readOnlyReason_ = ReadOnlyReason::OtherSession;
     if (!readOnly_) lockedPath_ = path;
+}
+
+void Session::makeReadOnly(ReadOnlyReason reason) {
+    releaseLock();  // nothing here will be written, so another session may as well edit it
+    readOnly_ = true;
+    readOnlyReason_ = reason;
+}
+
+std::string Session::readOnlyNotice() const {
+    switch (readOnlyReason_) {
+    case ReadOnlyReason::NotUpgraded: return "Read-only: this file is in an older format and was not upgraded.";
+    case ReadOnlyReason::NotRepaired: return "Read-only: this file was damaged and could not be repaired.";
+    case ReadOnlyReason::OtherSession: break;
+    }
+    return "Read-only: this file is open in another session.";
 }
 
 void Session::handle(const KeyEvent& event) {
@@ -106,6 +167,7 @@ void Session::handle(const KeyEvent& event) {
     case SessionMode::Recovery:    handleRecovery(event); break;
     case SessionMode::Open:        handleOpen(event); break;
     case SessionMode::Find:        handleFind(event); break;
+    case SessionMode::ConfirmUpgrade: handleUpgradeConfirm(event); break;
     }
     // The quit warning only holds for the key press straight after it.
     if (event.type != KeyType::Quit) quitWarned_ = false;
@@ -119,6 +181,15 @@ void Session::setScreenSize(std::size_t rows, std::size_t cols) {
 std::vector<Shortcut> Session::shortcuts() const {
     switch (mode_) {
     case SessionMode::Editing: {
+        switch (chord_) {
+        case Chord::Color:
+            return {{"r/g/b", "Color"}, {"Backspace", "Remove"}, {"Esc", "Done"}};
+        case Chord::Jump:
+            return {{"r/g/b", "Filter color"}, {"a", "All colors"}, {"F3", "Next"}, {"Shift+F3", "Previous"},
+                    {"Esc", "Done"}};
+        case Chord::None:
+            break;
+        }
         std::vector<Shortcut> keys;
         if (!readOnly_) keys.push_back({"F2", "Save"});
         keys.insert(keys.end(), {
@@ -128,7 +199,18 @@ std::vector<Shortcut> Session::shortcuts() const {
             {"Ctrl+W", editor_.wrapping() ? "Wrap: on" : "Wrap: off"},
             {"Shift+Arrows", "Select"},
         });
+        if (!editor_.highlights().empty()) {
+            keys.push_back({"F3", "Next highlight"});
+            if (holdReporting_) keys.push_back({"Hold F3 + r/g/b/a", "Filter color"});
+        }
         if (editor_.hasSelection()) {
+            if (canHighlight()) {
+                keys.push_back({"F4", "Highlight"});
+                if (holdReporting_) {
+                    keys.push_back({"Hold F4 + r/g/b", "Color"});
+                    keys.push_back({"Hold F4 + Backspace", "Remove"});
+                }
+            }
             keys.push_back({"Ctrl+C", "Copy"});
             keys.push_back({"Esc", "Clear selection"});
         } else {
@@ -154,6 +236,8 @@ std::vector<Shortcut> Session::shortcuts() const {
         return {{"Up/Down", "Select file"}, {"Enter", "Open"}, {"Esc", "Cancel"}};
     case SessionMode::Find:
         return {{"Enter", "Next match"}, {"Esc", "Done"}};
+    case SessionMode::ConfirmUpgrade:
+        return {{"Y", "Upgrade"}, {"A", "Always upgrade"}, {"N or Esc", "Not now (read-only)"}};
     }
     return {};
 }
@@ -170,9 +254,13 @@ bool Session::hasUnsavedChanges() const { return dirty(); }
 void Session::setRecoveryPath(std::string path) { recoveryPath_ = std::move(path); }
 
 void Session::saveOnClose() {
-    if (!dirty() || readOnly_) return;
+    if (readOnly_) return;
+    if (!dirty()) {
+        recordVersionOnClose();
+        return;
+    }
     if (!internalPath_.empty() || !externalPath_.empty()) {
-        save();
+        save(SaveReason::Close);
         return;
     }
     // Nothing to name the document by yet, so keep the text in the recovery file.
@@ -189,7 +277,7 @@ void Session::tick() {
         autosave_.noteSaved();
         return;
     }
-    if (!saveInternal(internalPath_)) {
+    if (!saveInternal(internalPath_, SaveReason::Autosave)) {
         // Still dirty; try again after the idle interval rather than on every tick.
         autosave_.noteSaved();
         autosave_.noteEdit(now);
@@ -197,11 +285,17 @@ void Session::tick() {
 }
 
 void Session::handleEditing(const KeyEvent& event) {
+    if (applyHeldKey(event)) return;
+    // Any key ends a chord unless the chord takes it.
+    const Chord chord = std::exchange(chord_, Chord::None);
+    if (chord != Chord::None && continueChord(chord, event)) return;
+
     const bool changesText = event.type == KeyType::Char || event.type == KeyType::Enter ||
                              event.type == KeyType::Backspace || event.type == KeyType::Save ||
-                             event.type == KeyType::Tab || event.type == KeyType::BackTab;
+                             event.type == KeyType::Tab || event.type == KeyType::BackTab ||
+                             event.type == KeyType::Highlight;
     if (readOnly_ && changesText) {
-        message_ = "Read-only: this file is open in another session.";
+        message_ = readOnlyNotice();
         return;
     }
     switch (event.type) {
@@ -243,13 +337,20 @@ void Session::handleEditing(const KeyEvent& event) {
             requestExit();
         }
         return;
+    case KeyType::Highlight:
+        startColor();
+        return;
+    case KeyType::JumpNext:
+    case KeyType::JumpPrevious:
+        startJump(event.type == KeyType::JumpNext);
+        return;
     case KeyType::Char:
     case KeyType::Enter:
     case KeyType::Backspace:
     case KeyType::Tab:
     case KeyType::BackTab:
         editor_.handle(event);
-        if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+        noteEdit();
         return;
     case KeyType::Up:
     case KeyType::Down:
@@ -287,41 +388,156 @@ void Session::rememberRecent(const std::string& path) {
     store_.write(recentsPath_, serializeRecentFiles(recents_));
 }
 
+void Session::setSettingsFile(std::string path) {
+    settingsPath_ = std::move(path);
+    std::string text;
+    if (store_.read(settingsPath_, text)) settings_ = parseSettings(text);
+}
+
+std::string Session::upgradePrompt() {
+    return "Older file format. Upgrading makes it unreadable by earlier versions of bnote.";
+}
+
 bool Session::openDocument(const std::string& path) {
     std::string bytes;
     if (!store_.read(path, bytes)) {
         message_ = "Could not open " + displayName(path) + ".";
         return false;
     }
+    bool olderFormat = false;  // a bnote document in a format this version no longer writes
     if (isInternalPath(path)) {
-        const std::optional<StoredDocument> doc = parseDocument(bytes);
+        if (const std::optional<int> newer = newerFormatOf(bytes)) {
+            message_ = "Could not open " + displayName(path) + ": it was saved by a newer bnote (file format " +
+                       std::to_string(*newer) + "; this one reads up to " + std::to_string(kFormatVersion) + ").";
+            return false;
+        }
+        // A file that cannot be read in full is read as far as it can be, as long as its text is there.
+        std::optional<StoredDocument> doc = parseDocument(bytes);
+        if (!doc) doc = salvageDocument(bytes);
         if (!doc) {
             message_ = "Could not open " + displayName(path) + ": the file is damaged.";
             return false;
         }
+        olderFormat = doc->format < kFormatVersion;
+        damagedOnOpen_ = doc->damaged;
         acquireLock(path);
         editor_.setText(doc->current);
+        editor_.setHighlights(fromStored(doc->highlights));
         history_ = VersionHistory(doc->versions);
         internalPath_ = path;
         externalPath_.clear();
         savedText_ = doc->current;
+        savedHighlights_ = editor_.highlights().all();
+        // The document goes on following its own rules. Text newer than the newest version has been
+        // waiting since before this session began; its time counts from now.
+        versionPolicy_ = VersionPolicy(doc->rules);
+        if (history_.size() == 0 || history_.at(history_.size() - 1).text != doc->current) {
+            versionPolicy_.noteEdit(clock_());
+        }
     } else {
+        damagedOnOpen_ = false;
         acquireLock(path);
         editor_.setText(bytes);
+        versionPolicy_ = VersionPolicy();
         history_ = VersionHistory();
         internalPath_.clear();
         externalPath_ = path;
         savedText_ = bytes;
+        savedHighlights_.clear();
     }
     selection_ = 0;
+    chord_ = Chord::None;
     pendingOverwrite_.clear();
     quitAfterSave_ = false;
     autosave_.noteSaved();
     mode_ = SessionMode::Editing;
     rememberRecent(path);
-    message_ = readOnly_ ? "Opened " + displayName(path) + " read-only: another session has it open."
-                         : "Opened " + displayName(path) + ".";
+    if (readOnly_) {
+        message_ = "Opened " + displayName(path) + " read-only: another session has it open." +
+                   (damagedOnOpen_ ? " Part of the file was damaged; what could be read is shown." : "");
+    } else if (olderFormat) {
+        offerUpgrade();  // a damaged file is repaired by the upgrade, if it is agreed to
+    } else if (damagedOnOpen_) {
+        if (repairCurrent()) message_ = "Opened " + displayName(path) + "." + repairedNote();
+    } else {
+        message_ = "Opened " + displayName(path) + ".";
+    }
     return true;
+}
+
+void Session::offerUpgrade() {
+    if (!settings_.autoUpgrade) {
+        mode_ = SessionMode::ConfirmUpgrade;  // nothing is written until the user answers
+        return;
+    }
+    if (upgradeCurrent()) {
+        message_ = "Opened " + displayName(internalPath_) + " (upgraded to the current format)." + repairedNote();
+    }
+}
+
+bool Session::upgradeCurrent() { return rewriteKeepingBackup(ReadOnlyReason::NotUpgraded, "upgrade"); }
+
+bool Session::repairCurrent() { return rewriteKeepingBackup(ReadOnlyReason::NotRepaired, "repair"); }
+
+bool Session::rewriteKeepingBackup(ReadOnlyReason reason, const std::string& action) {
+    // The old file is kept beside the new one, so a rewrite that turns out badly can be undone by
+    // hand. Backups from earlier ones are kept too (up to kMaxUpgradeBackups) and nothing is
+    // rewritten unless the new copy was made.
+    std::string original;
+    if (!store_.read(internalPath_, original) || !addBackup(store_, internalPath_, original)) {
+        makeReadOnly(reason);
+        message_ = "Could not " + action + " " + displayName(internalPath_) + ": its backup could not be written.";
+        return false;
+    }
+    if (!writeDocument(internalPath_, editor_.text(), history_, editor_.highlights().all())) {
+        makeReadOnly(reason);
+        message_ = "Could not " + action + " " + displayName(internalPath_) + ": writing the file failed.";
+        return false;
+    }
+    autosave_.noteSaved();
+    return true;
+}
+
+std::string Session::repairedNote() const {
+    if (!damagedOnOpen_) return "";
+    const std::string backup = backupPathFor(internalPath_, 0);
+    const std::size_t slash = backup.find_last_of("\\/");
+    return " Part of the file was damaged and has been repaired; the original is kept as " +
+           (slash == std::string::npos ? backup : backup.substr(slash + 1)) + ".";
+}
+
+void Session::handleUpgradeConfirm(const KeyEvent& event) {
+    if (event.type == KeyType::Quit) {
+        quit_ = true;  // the file stays as it is
+    } else if (event.type == KeyType::Escape) {
+        declineUpgrade();
+    } else if (event.type == KeyType::Char) {
+        switch (event.ch) {
+        case U'y': case U'Y': finishUpgrade(false); break;
+        case U'a': case U'A': finishUpgrade(true); break;
+        case U'n': case U'N': declineUpgrade(); break;
+        default: break;
+        }
+    }
+}
+
+void Session::finishUpgrade(bool always) {
+    mode_ = SessionMode::Editing;
+    if (!upgradeCurrent()) return;
+    bool remembered = true;
+    if (always) {
+        settings_.autoUpgrade = true;
+        remembered = settingsPath_.empty() || store_.write(settingsPath_, serializeSettings(settings_));
+    }
+    message_ = "Upgraded " + displayName(internalPath_) + (remembered ? "" : ", but the choice could not be saved") +
+               ". Earlier versions of bnote can no longer open it." + repairedNote();
+}
+
+void Session::declineUpgrade() {
+    mode_ = SessionMode::Editing;
+    makeReadOnly(ReadOnlyReason::NotUpgraded);
+    message_ = "Opened " + displayName(internalPath_) + " read-only: it was not upgraded." +
+               (damagedOnOpen_ ? " Part of the file was damaged; what could be read is shown." : "");
 }
 
 void Session::offerOpenChoices(std::vector<OpenChoice> choices) {
@@ -497,6 +713,7 @@ void Session::setClipboardWriter(std::function<bool(const std::string&)> writer)
 
 void Session::requestExit() {
     if (!dirty()) {
+        recordVersionOnClose();
         quit_ = true;
         return;
     }
@@ -521,7 +738,7 @@ void Session::saveAndExit() {
         openPrompt(SaveTarget::Internal);
         return;
     }
-    if (save()) {
+    if (save(SaveReason::Close)) {
         quit_ = true;
     } else {
         mode_ = SessionMode::Editing;  // the save error is shown; the user keeps editing
@@ -605,7 +822,7 @@ void Session::handleHistory(const KeyEvent& event) {
         }
         if (event.ch != U'r' && event.ch != U'R') return;
         if (readOnly_) {
-            message_ = "Read-only: this file is open in another session.";
+            message_ = readOnlyNotice();
             return;
         }
         revertSelected();
@@ -649,7 +866,7 @@ void Session::confirmPrompt() {
             message_ = "That document is open in another session.";
             return;
         }
-        if (!saveInternal(*path)) return;
+        if (!saveInternal(*path, quitAfterSave_ ? SaveReason::Close : SaveReason::Manual)) return;
         internalPath_ = *path;
     } else {
         // Windows drops trailing dots and spaces from a file name, so compare and
@@ -689,6 +906,7 @@ void Session::confirmPrompt() {
 
 void Session::quit() {
     if (!dirty()) {
+        recordVersionOnClose();
         quit_ = true;
         return;
     }
@@ -699,33 +917,187 @@ void Session::quit() {
     }
     // Second press: a named internal document is saved rather than lost. If that
     // save fails, keep running and show the error.
-    if (!internalPath_.empty() && !saveInternal(internalPath_)) return;
+    if (!internalPath_.empty() && !saveInternal(internalPath_, SaveReason::Close)) return;
     quit_ = true;
 }
 
-bool Session::dirty() const { return editor_.text() != savedText_; }
+bool Session::dirty() const {
+    if (editor_.text() != savedText_) return true;
+    return keepsHighlights() && editor_.highlights().all() != savedHighlights_;
+}
 
-bool Session::save() {
-    if (!internalPath_.empty()) return saveInternal(internalPath_);
+// The color channel the key turns on or off in the color chord, if it is one of r, g and b.
+static std::optional<HighlightColor> colorChannelFor(const KeyEvent& event) {
+    if (event.type != KeyType::Char) return std::nullopt;
+    switch (event.ch) {
+    case U'r': return kRedChannel;
+    case U'g': return kGreenChannel;
+    case U'b': return kBlueChannel;
+    default:   return std::nullopt;
+    }
+}
+
+// `color` with `channel` turned on if it was off, or off if it was on. No color yet counts as black.
+static HighlightColor mixed(const std::optional<HighlightColor>& color, HighlightColor channel) {
+    return static_cast<HighlightColor>(color.value_or(kBlack) ^ channel);
+}
+
+// A plain text file has nowhere to put highlights; every other document does.
+bool Session::keepsHighlights() const { return !internalPath_.empty() || externalPath_.empty(); }
+
+void Session::startColor() {
+    if (!keepsHighlights()) {
+        message_ = "Highlights are only kept in bnote documents.";
+        return;
+    }
+    if (!editor_.highlightSelection()) {
+        message_ = "Select text first (Shift+Arrows), then press F4.";
+        return;
+    }
+    if (!holdReporting_) chord_ = Chord::Color;
+    mixColor_.reset();
+    message_ = colorMessage();
+    noteEdit();
+}
+
+bool Session::continueChord(Chord chord, const KeyEvent& event) {
+    switch (chord) {
+    case Chord::Color:
+        if (!applyColorKey(event)) return false;
+        if (event.type != KeyType::Backspace) chord_ = Chord::Color;  // removing the highlights ends it
+        return true;
+    case Chord::Jump:  return applyJumpKey(event);
+    case Chord::None:  break;
+    }
+    return false;
+}
+
+bool Session::applyHeldKey(const KeyEvent& event) {
+    switch (event.held) {
+    case HeldKey::Highlight: return canHighlight() && applyColorKey(event);
+    case HeldKey::Jump:      return !editor_.highlights().empty() && applyJumpKey(event);  // else the letters are text
+    case HeldKey::None:      break;
+    }
+    return false;
+}
+
+bool Session::applyColorKey(const KeyEvent& event) {
+    if (event.type == KeyType::Backspace) {
+        editor_.removeHighlightsInSelection();
+    } else if (const std::optional<HighlightColor> channel = colorChannelFor(event)) {
+        mixColor_ = mixed(mixColor_, *channel);
+        editor_.recolorSelection(*mixColor_);
+        message_ = colorMessage();
+    } else {
+        return false;
+    }
+    noteEdit();
+    return true;
+}
+
+void Session::startJump(bool forward) {
+    mixColor_.reset();
+    jump(forward, editor_.jumpOrigin());
+}
+
+bool Session::applyJumpKey(const KeyEvent& event) {
+    if (event.type == KeyType::JumpNext || event.type == KeyType::JumpPrevious) {
+        jump(event.type == KeyType::JumpNext, editor_.jumpOrigin());
+    } else if (const std::optional<HighlightColor> channel = colorChannelFor(event)) {
+        mixColor_ = mixed(mixColor_, *channel);
+        jumpFilter_ = mixColor_;
+        jump(jumpForward_, jumpOrigin_);
+    } else if (event.type == KeyType::Char && event.ch == U'a') {
+        mixColor_.reset();
+        jumpFilter_.reset();
+        jump(jumpForward_, jumpOrigin_);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+void Session::jump(bool forward, const BufferPosition& origin) {
+    jumpOrigin_ = origin;
+    jumpForward_ = forward;
+    const std::optional<JumpTarget> target = editor_.jumpToHighlight(forward, jumpFilter_, origin);
+    message_ = jumpMessage(target, forward);
+    // With no highlights in the document there is nothing to filter, so the letters stay letters.
+    if (!holdReporting_ && !editor_.highlights().empty()) chord_ = Chord::Jump;
+}
+
+std::string Session::jumpMessage(const std::optional<JumpTarget>& target, bool forward) const {
+    const std::string color = jumpFilter_ ? highlightColorName(*jumpFilter_) : "";
+    if (!target) return color.empty() ? "No highlights." : "No " + color + " highlights.";
+    const std::string filtered = color.empty() ? "" : " (" + color + ")";
+    if (target->wrapped) return std::string("Wrapped to the ") + (forward ? "first" : "last") + " highlight" + filtered;
+    return "Highlight " + std::to_string(target->index) + " of " +
+           std::to_string(editor_.highlights().count(jumpFilter_)) + filtered;
+}
+
+std::string Session::colorMessage() const {
+    const std::string color = mixColor_ ? std::string(highlightColorName(*mixColor_)) + " | " : "";
+    return "Color: " + color + (holdReporting_ ? "hold F4 and press r g b to mix, Backspace removes."
+                                              : "r g b to mix, Backspace removes, other key done.");
+}
+
+bool Session::save(SaveReason reason) {
+    if (!internalPath_.empty()) return saveInternal(internalPath_, reason);
     return saveExternal(externalPath_);
 }
 
-bool Session::saveInternal(const std::string& path) {
+void Session::noteEdit() {
+    if (internalPath_.empty()) return;
+    const std::int64_t now = clock_();
+    autosave_.noteEdit(now);
+    versionPolicy_.noteEdit(now);
+}
+
+void Session::recordVersionOnClose() {
+    // Nothing is written while the question about upgrading is open, or by a session that may not write.
+    if (internalPath_.empty() || readOnly_ || mode_ == SessionMode::ConfirmUpgrade) return;
+    if (history_.size() > 0 && history_.at(history_.size() - 1).text == editor_.text()) return;
+    saveInternal(internalPath_, SaveReason::Close);
+}
+
+bool Session::saveInternal(const std::string& path, SaveReason reason) {
     const std::string text = editor_.text();
-    VersionHistory next = history_;
-    if (next.size() == 0 || next.at(next.size() - 1).text != text) {
-        next.record(text, clock_());
+    const std::int64_t now = clock_();
+    const std::string newest = history_.size() == 0 ? std::string() : history_.at(history_.size() - 1).text;
+
+    // The text is always written as the document's current text; whether it also becomes a version
+    // depends on why it is being saved. A document with no version at all gets its first when it is
+    // saved by hand or closed; an autosave of one waits for the rules, like any other.
+    std::optional<VersionTrigger> trigger;
+    if (history_.size() == 0 || newest != text) {
+        switch (reason) {
+        case SaveReason::Manual:   trigger = VersionTrigger::Manual; break;
+        case SaveReason::Close:    trigger = VersionTrigger::Close; break;
+        case SaveReason::Autosave: trigger = versionPolicy_.due(now, newest, text); break;
+        }
     }
-    if (!store_.write(path, serializeDocument(StoredDocument{text, next.versions()}))) {
+    VersionHistory next = history_;
+    if (trigger) next.record(text, now, *trigger);
+    const std::vector<Highlight>& highlights = editor_.highlights().all();
+    if (!writeDocument(path, text, next, highlights)) {
         message_ = "Could not save: writing the file failed.";
         return false;
     }
     history_ = std::move(next);
+    if (history_.size() > 0 && history_.at(history_.size() - 1).text == text) versionPolicy_.noteRecorded();
     savedText_ = text;
+    savedHighlights_ = highlights;
     autosave_.noteSaved();
     rememberRecent(path);
     message_ = "Saved";
     return true;
+}
+
+bool Session::writeDocument(const std::string& path, const std::string& text, const VersionHistory& history,
+                            const std::vector<Highlight>& highlights) {
+    StoredDocument doc{text, history.versions(), toStored(highlights)};
+    doc.rules = versionPolicy_.rules();
+    return store_.write(path, serializeDocument(doc));
 }
 
 bool Session::saveExternal(const std::string& path) {
@@ -749,16 +1121,22 @@ void Session::revertSelected() {
 
     VersionHistory next = history_;
     // Keep unsaved edits as a version, so reverting never loses text.
-    if (next.at(next.size() - 1).text != current) next.record(current, now);
+    if (next.at(next.size() - 1).text != current) next.record(current, now, VersionTrigger::Revert);
     next.revertTo(selection_, now);
 
-    if (!store_.write(internalPath_, serializeDocument(StoredDocument{restored, next.versions()}))) {
+    // Versions hold no highlights. The current ones stay, cut to fit the restored text.
+    const std::vector<Highlight> kept = Highlights::fitted(editor_.highlights().all(), splitLines(restored));
+
+    if (!writeDocument(internalPath_, restored, next, kept)) {
         message_ = "Could not save: writing the file failed.";
         return;
     }
     history_ = std::move(next);
+    versionPolicy_.noteRecorded();
     editor_.setText(restored);
+    editor_.setHighlights(kept);
     savedText_ = restored;
+    savedHighlights_ = kept;
     autosave_.noteSaved();
     mode_ = SessionMode::Editing;
     message_ = "Reverted to version " + std::to_string(selection_ + 1);

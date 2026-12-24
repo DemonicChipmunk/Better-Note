@@ -187,6 +187,10 @@ std::optional<char> Terminal::readByte() {
     return c;
 }
 
+bool Terminal::reportsHeldKeys() const { return false; }  // a terminal never says when a key is let go
+
+HeldKey Terminal::heldWithLastByte() const { return HeldKey::None; }
+
 bool Terminal::keyAvailable() const {
     if (!impl_->pending.empty()) return true;
     pollfd input{STDIN_FILENO, POLLIN, 0};

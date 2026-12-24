@@ -1,48 +1,21 @@
 #include "bnote/input/key_decoder.h"
 
+#include <string_view>
+
+#include "bnote/input/key_bindings.h"
+
 namespace bnote {
 
 namespace {
 
 constexpr char kEscape = '\x1b';
-constexpr char kCtrlQ = '\x11';
-constexpr char kCtrlW = '\x17';
 constexpr std::size_t kMaxCsiParams = 16;
-constexpr char kCtrlS = '\x13';
-constexpr char kCtrlR = '\x12';
-constexpr char kCtrlC = '\x03';
-constexpr char kCtrlF = '\x06';
-constexpr char kBackspace = '\x08';
-constexpr char kDelete = '\x7f';
-constexpr char kTab = '\t';
 
 KeyEvent decodeNormal(char c) {
-    if (c == '\r' || c == '\n') {
-        return KeyEvent{KeyType::Enter};
-    }
-    if (c == kBackspace || c == kDelete) {
-        return KeyEvent{KeyType::Backspace};
-    }
-    if (c == kTab) {
-        return KeyEvent{KeyType::Tab};
-    }
-    if (c == kCtrlQ) {
-        return KeyEvent{KeyType::Quit};
-    }
-    if (c == kCtrlS) {
-        return KeyEvent{KeyType::Save};
-    }
-    if (c == kCtrlR) {
-        return KeyEvent{KeyType::History};
-    }
-    if (c == kCtrlC) {
-        return KeyEvent{KeyType::Copy};
-    }
-    if (c == kCtrlF) {
-        return KeyEvent{KeyType::Find};
-    }
-    if (c == kCtrlW) {
-        return KeyEvent{KeyType::ToggleWrap};
+    for (const auto& binding : bindings::kControlKeys) {
+        if (binding.byte == c) {
+            return KeyEvent{binding.key};
+        }
     }
     if (c >= ' ' && c <= '~') {
         return KeyEvent{KeyType::Char, static_cast<char32_t>(c)};
@@ -58,15 +31,23 @@ bool isContinuationByte(unsigned char c) {
     return (c & 0xC0) == 0x80;
 }
 
-// A cursor key. The parameter says which modifiers were held: none is plain, "1;2" is
-// Shift, "1;5" is Ctrl and "1;6" is Ctrl+Shift.
-KeyType navigationKey(const std::string& params, bool overflow, KeyType plain, KeyType shifted,
-                      KeyType ctrl, KeyType ctrlShifted) {
-    if (overflow) return KeyType::Unknown;
-    if (params.empty()) return plain;
-    if (params == "1;2") return shifted;
-    if (params == "1;5") return ctrl;
-    if (params == "1;6") return ctrlShifted;
+// The key for "ESC [ <params> <terminator>", or Unknown when no binding matches.
+KeyType lookupCsi(std::string_view params, char terminator) {
+    for (const auto& binding : bindings::kCsiKeys) {
+        if (binding.terminator == terminator && binding.params == params) {
+            return binding.key;
+        }
+    }
+    return KeyType::Unknown;
+}
+
+// The key for "ESC O <terminator>", or Unknown when no binding matches.
+KeyType lookupSs3(char terminator) {
+    for (const auto& binding : bindings::kSs3Keys) {
+        if (binding.terminator == terminator) {
+            return binding.key;
+        }
+    }
     return KeyType::Unknown;
 }
 
@@ -93,6 +74,10 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
             csiOverflow_ = false;
             return {};
         }
+        if (c == 'O') {
+            state_ = State::Ss3;
+            return {};
+        }
         // A lone escape followed by something else: report it, then handle the byte normally.
         state_ = State::Normal;
         {
@@ -112,34 +97,14 @@ std::vector<KeyEvent> KeyDecoder::feed(char c) {
             return {};
         }
         state_ = State::Normal;
-        switch (c) {
-        case '~':
-            if (csiOverflow_) return {KeyEvent{KeyType::Unknown}};
-            if (csiParams_ == "12") return {KeyEvent{KeyType::Save}};         // F2
-            if (csiParams_ == "24") return {KeyEvent{KeyType::SaveExternal}}; // F12
-            return {KeyEvent{KeyType::Unknown}};
-        case 'A':
-            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Up, KeyType::ShiftUp,
-                                           KeyType::Unknown, KeyType::Unknown)}};
-        case 'B':
-            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Down, KeyType::ShiftDown,
-                                           KeyType::Unknown, KeyType::Unknown)}};
-        case 'C':
-            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Right, KeyType::ShiftRight,
-                                           KeyType::WordRight, KeyType::ShiftWordRight)}};
-        case 'D':
-            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Left, KeyType::ShiftLeft,
-                                           KeyType::WordLeft, KeyType::ShiftWordLeft)}};
-        case 'H':
-            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::Home, KeyType::ShiftHome,
-                                           KeyType::Unknown, KeyType::Unknown)}};
-        case 'F':
-            return {KeyEvent{navigationKey(csiParams_, csiOverflow_, KeyType::End, KeyType::ShiftEnd,
-                                           KeyType::Unknown, KeyType::Unknown)}};
-        case 'Z': // Shift+Tab
-            return {KeyEvent{csiOverflow_ || !csiParams_.empty() ? KeyType::Unknown : KeyType::BackTab}};
-        default:  return {KeyEvent{KeyType::Unknown}};
-        }
+        if (csiOverflow_) return {KeyEvent{KeyType::Unknown}}; // too long to be a sequence we know
+        return {KeyEvent{lookupCsi(csiParams_, c)}};
+
+    case State::Ss3:
+        // One byte finishes the sequence, whether or not it is bound, so a stray one is dropped
+        // as Unknown rather than typed into the document.
+        state_ = State::Normal;
+        return {KeyEvent{lookupSs3(c)}};
 
     case State::Utf8:
         if (isContinuationByte(byte)) {

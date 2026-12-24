@@ -7,6 +7,8 @@
 #include <optional>
 #include <string>
 
+#include "bnote/input/key_event.h"
+
 namespace bnote {
 
 struct ScreenSize {
@@ -28,6 +30,13 @@ public:
 
     // Blocks until a byte of input is available. Returns nullopt if input has ended.
     std::optional<char> readByte();
+
+    // True when the terminal tells which of F3 and F4 is held down while other keys are pressed,
+    // which it can only do where it is given key releases (Windows consoles). Elsewhere it is false
+    // and heldWithLastByte() is always HeldKey::None.
+    bool reportsHeldKeys() const;
+    // The key that was held down when the key behind the byte last returned by readByte() was pressed.
+    HeldKey heldWithLastByte() const;
 
     // True if a key press is waiting, so readByte() would not block.
     bool keyAvailable() const;

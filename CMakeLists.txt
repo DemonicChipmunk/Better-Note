@@ -48,6 +48,7 @@ add_library(bnote_core STATIC
     src/cli/command_line.cpp
     src/cli/controls.cpp
     src/editor/editor.cpp
+    src/editor/highlights.cpp
     src/editor/layout.cpp
     src/editor/text_buffer.cpp
     src/editor/viewport.cpp
@@ -60,6 +61,9 @@ add_library(bnote_core STATIC
     src/storage/document_name.cpp
     src/storage/open_targets.cpp
     src/storage/recent_files.cpp
+    src/storage/settings.cpp
+    src/storage/version_policy.cpp
+    src/terminal/console_keys.cpp
     src/text/utf8.cpp
 )
 target_include_directories(bnote_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -93,6 +97,7 @@ if(BNOTE_BUILD_TESTS)
         tests/editor/editor_scrolling_test.cpp
         tests/editor/editor_test.cpp
         tests/editor/editor_wrap_test.cpp
+        tests/editor/highlights_test.cpp
         tests/editor/layout_test.cpp
         tests/editor/text_buffer_test.cpp
         tests/editor/viewport_test.cpp
@@ -106,6 +111,9 @@ if(BNOTE_BUILD_TESTS)
         tests/storage/document_store_test.cpp
         tests/storage/open_targets_test.cpp
         tests/storage/recent_files_test.cpp
+        tests/storage/settings_test.cpp
+        tests/storage/version_policy_test.cpp
+        tests/terminal/console_keys_test.cpp
         tests/text/utf8_test.cpp
     )
     target_link_libraries(bnote_tests PRIVATE bnote_core GTest::gtest_main)

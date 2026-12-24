@@ -66,6 +66,9 @@ std::string absolutePath(const std::string& path);
 // <storage root>/recent.txt, which holds the recent file list.
 std::optional<std::string> recentFilesPath();
 
+// <storage root>/settings.txt, which holds what the user chose to keep (see settings.h).
+std::optional<std::string> settingsFilePath();
+
 // The folder that holds every file bnote saves: %LOCALAPPDATA%\bnote on Windows,
 // $XDG_DATA_HOME/bnote (or ~/.local/share/bnote) on Linux. Creates it if needed.
 std::optional<std::string> storageRootPath();

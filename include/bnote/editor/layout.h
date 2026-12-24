@@ -30,12 +30,22 @@ struct BufferPosition {
     bool operator==(const BufferPosition& other) const {
         return row == other.row && col == other.col;
     }
+    // Document order: by row, then by column.
+    bool operator<(const BufferPosition& other) const {
+        return row != other.row ? row < other.row : col < other.col;
+    }
+    bool operator<=(const BufferPosition& other) const { return !(other < *this); }
 };
 
 // A stretch of the buffer from `start` up to, not including, `end`.
 struct BufferRange {
     BufferPosition start;
     BufferPosition end;
+
+    bool operator==(const BufferRange& other) const {
+        return start == other.start && end == other.end;
+    }
+    bool empty() const { return !(start < end); }
 };
 
 // How the buffer appears on screen.

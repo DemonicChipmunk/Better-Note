@@ -16,7 +16,7 @@ struct Command {
     CommandKind kind;
     std::string message;                  // Set for Error: describes what was wrong.
     std::optional<std::string> target = std::nullopt;  // Open: the file name or path given, if any.
-    std::vector<std::string> targets;                  // Delete: the names or paths given, if any.
+    std::vector<std::string> targets = {};             // Delete: the names or paths given, if any.
 };
 
 // Decides what the program should do from its arguments (excluding the program name).

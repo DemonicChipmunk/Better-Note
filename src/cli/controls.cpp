@@ -27,6 +27,11 @@ const std::vector<ControlSection>& controlSections() {
             {"F12", "Save a plain-text copy to a path you choose"},
             {"Ctrl+R", "Open version history"},
             {"Ctrl+F", "Find text"},
+            {"F4", "Highlight the selected text in yellow (kept with the document)"},
+            {"r / g / b (with F4)", "Mix the highlight color: each key turns red, green or blue on or off, giving all eight mixes. Hold F4 while pressing them; where the terminal cannot tell that F4 is held, press F4 first, then the keys, and any other key ends it"},
+            {"Backspace (with F4)", "Remove the highlight from the selected text, pressed the same way as r / g / b with F4"},
+            {"F3 / Shift+F3", "Jump to the next or previous highlight and select it (wraps around); also works in a read-only document"},
+            {"r / g / b / a (with F3)", "Jump only between highlights of one color: r, g and b mix the color to look for, a goes back to all colors. Hold F3 while pressing them; where the terminal cannot tell that F3 is held, press F3 first, then the keys (F3 / Shift+F3 keep jumping, any other key ends it)"},
             {"Ctrl+Q", "Quit (with unsaved changes, press it twice)"},
         }},
         {"Name prompt (saving a new document or a plain-text copy)", {
@@ -53,6 +58,12 @@ const std::vector<ControlSection>& controlSections() {
             {"Up / Down", "Select a file"},
             {"Enter", "Open the selected file"},
             {"Esc", "Cancel"},
+            {"Ctrl+Q", "Quit"},
+        }},
+        {"Older file format when opening a document", {
+            {"Y", "Upgrade it now; earlier versions of bnote can no longer open it"},
+            {"A", "Upgrade it, and upgrade older documents without asking from now on"},
+            {"N or Esc", "Open it read-only, leaving the file as it is"},
             {"Ctrl+Q", "Quit"},
         }},
         {"Unsaved changes when exiting", {

@@ -204,6 +204,12 @@ std::optional<std::string> recentFilesPath() {
     return *folder + "/recent.txt";
 }
 
+std::optional<std::string> settingsFilePath() {
+    const std::optional<std::string> folder = storageFolder(nullptr);
+    if (!folder) return std::nullopt;
+    return *folder + "/settings.txt";
+}
+
 std::optional<std::string> storageRootPath() {
     return storageFolder(nullptr);
 }

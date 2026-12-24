@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "bnote/editor/highlights.h"
 #include "bnote/editor/layout.h"
 #include "bnote/editor/text_buffer.h"
 #include "bnote/editor/viewport.h"
@@ -44,6 +46,26 @@ public:
     // The selected text, lines joined with '\n'. Empty when nothing is selected.
     std::string selectedText() const;
 
+    // These three act on the selection and return false, changing nothing, when nothing is
+    // selected. The selection stays.
+    // Highlights the selected text that is not highlighted yet in the default color.
+    bool highlightSelection();
+    // Gives the highlighted selected text the color `color`.
+    bool recolorSelection(HighlightColor color);
+    // Removes the highlights from the selected text.
+    bool removeHighlightsInSelection();
+    // Where a jump starts from: the start of the selection, or the cursor if nothing is selected.
+    BufferPosition jumpOrigin() const;
+    // Selects the next (or previous) highlight matching `filter`, wrapping around the document,
+    // with the cursor at its end, and scrolls it into view. It starts from `from`, or from
+    // jumpOrigin(). Returns where it landed, or nothing, changing nothing, when no highlight matches.
+    std::optional<JumpTarget> jumpToHighlight(bool forward, const ColorFilter& filter,
+                                              std::optional<BufferPosition> from = std::nullopt);
+    // Replaces the highlights, cut to fit the document. Call after setText: setText clears them.
+    void setHighlights(std::vector<Highlight> highlights);
+    // The highlighted ranges. They move with the text as it is edited.
+    const Highlights& highlights() const { return highlights_; }
+
     bool running() const { return running_; }
     bool wrapping() const { return wrap_; }
     const TextBuffer& buffer() const { return buffer_; }
@@ -53,14 +75,30 @@ private:
     void moveVertically(bool up);
     void moveCursor(const KeyEvent& event);
     void deleteSelection();
+    // Selects `range`, with the cursor at its end, and scrolls it into view.
+    void selectRange(const BufferRange& range);
     void indent();
     void outdent();
     static std::size_t lastRowOf(const BufferRange& range);
     // Indents or outdents rows first..last (inclusive) by one tab stop.
     void shiftLines(std::size_t first, std::size_t last, bool indentLines);
     void updateView();
+    // Edits at the cursor. Each one also tells the highlights, so they keep following their text.
+    void insertCodePoint(char32_t codePoint);
+    void insertNewline();
+    void deleteBackward();  // Backspace without a selection
 
     TextBuffer buffer_;
+    Highlights highlights_;
+
+    // Runs `change` on the selected range and returns true, or returns false if nothing is selected.
+    template <typename Change>
+    bool changeSelectionHighlights(Change change) {
+        const std::optional<BufferRange> range = selectionRange();
+        if (!range) return false;
+        change(*range);
+        return true;
+    }
     Viewport viewport_{1, 80};
     bool wrap_ = true;
     bool running_ = true;
