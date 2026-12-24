@@ -15,6 +15,7 @@
 #include "bnote/storage/document_store.h"
 #include "bnote/storage/open_targets.h"
 #include "bnote/storage/settings.h"
+#include "bnote/storage/version_policy.h"
 
 namespace bnote {
 
@@ -157,7 +158,7 @@ private:
     void acquireLock(const std::string& path);  // for a document just opened
     void releaseLock();
     // Why the document is read-only, and what the refusal to edit it says.
-    enum class ReadOnlyReason { OtherSession, NotUpgraded };
+    enum class ReadOnlyReason { OtherSession, NotUpgraded, NotRepaired };
     void makeReadOnly(ReadOnlyReason reason);
     std::string readOnlyNotice() const;
     // A document in an older file format was just opened and may be written: upgrades it at once if the
@@ -166,6 +167,16 @@ private:
     // Rewrites the open document in the current format, keeping its text, versions and highlights.
     // On failure the file is left as it was and the document is opened read-only.
     bool upgradeCurrent();
+    // The same for a document that was damaged when it was opened: what could be read of it is written
+    // back whole, in the current format.
+    bool repairCurrent();
+    // Keeps the file as it is now as the newest backup, then writes the open document over it. On failure
+    // the file is left as it was and the document is opened read-only, for `reason`; `action` ("upgrade"
+    // or "repair") is what the message says could not be done.
+    bool rewriteKeepingBackup(ReadOnlyReason reason, const std::string& action);
+    // What the status row adds about a document that was damaged when it was opened and has been
+    // rewritten: that, and where the original is.
+    std::string repairedNote() const;
     void finishUpgrade(bool always);  // the user agreed; `always` also remembers the choice
     void declineUpgrade();
     void showRecovery();  // sets the message for the first item, or leaves recovery
@@ -202,9 +213,18 @@ private:
     void jump(bool forward, const BufferPosition& origin);
     std::string jumpMessage(const std::optional<JumpTarget>& target, bool forward) const;
 
+    // Why a document is being saved. Autosave records a version only when the document's rules say so;
+    // saving by hand and closing record one whenever the text has changed since the newest version.
+    enum class SaveReason { Autosave, Manual, Close };
     // Saves to the chosen target. Returns false (and sets the message) on failure.
-    bool save();
-    bool saveInternal(const std::string& path);
+    bool save(SaveReason reason = SaveReason::Manual);
+    bool saveInternal(const std::string& path, SaveReason reason);
+    // Called when an internal document is closed without anything left to save: records a version of text
+    // that autosave wrote but did not record one for. Failing to is no reason to stay open: the text is
+    // already in the file.
+    void recordVersionOnClose();
+    // Called on every edit to the open document.
+    void noteEdit();
     bool saveExternal(const std::string& path);
     void revertSelected();
     // Writes the internal document `path`. False if the store could not.
@@ -218,6 +238,8 @@ private:
     Editor editor_;
     VersionHistory history_;
     AutosavePolicy autosave_;
+    VersionPolicy versionPolicy_;  // holds the open document's rules for recording versions
+    bool damagedOnOpen_ = false;   // the open document was damaged when it was read
 
     SessionMode mode_ = SessionMode::Editing;
     bool historyWholeText_ = false;  // history view: whole version (true) or changes only

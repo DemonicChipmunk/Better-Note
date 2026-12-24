@@ -151,6 +151,7 @@ void Session::makeReadOnly(ReadOnlyReason reason) {
 std::string Session::readOnlyNotice() const {
     switch (readOnlyReason_) {
     case ReadOnlyReason::NotUpgraded: return "Read-only: this file is in an older format and was not upgraded.";
+    case ReadOnlyReason::NotRepaired: return "Read-only: this file was damaged and could not be repaired.";
     case ReadOnlyReason::OtherSession: break;
     }
     return "Read-only: this file is open in another session.";
@@ -253,9 +254,13 @@ bool Session::hasUnsavedChanges() const { return dirty(); }
 void Session::setRecoveryPath(std::string path) { recoveryPath_ = std::move(path); }
 
 void Session::saveOnClose() {
-    if (!dirty() || readOnly_) return;
+    if (readOnly_) return;
+    if (!dirty()) {
+        recordVersionOnClose();
+        return;
+    }
     if (!internalPath_.empty() || !externalPath_.empty()) {
-        save();
+        save(SaveReason::Close);
         return;
     }
     // Nothing to name the document by yet, so keep the text in the recovery file.
@@ -272,7 +277,7 @@ void Session::tick() {
         autosave_.noteSaved();
         return;
     }
-    if (!saveInternal(internalPath_)) {
+    if (!saveInternal(internalPath_, SaveReason::Autosave)) {
         // Still dirty; try again after the idle interval rather than on every tick.
         autosave_.noteSaved();
         autosave_.noteEdit(now);
@@ -345,7 +350,7 @@ void Session::handleEditing(const KeyEvent& event) {
     case KeyType::Tab:
     case KeyType::BackTab:
         editor_.handle(event);
-        if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+        noteEdit();
         return;
     case KeyType::Up:
     case KeyType::Down:
@@ -406,12 +411,15 @@ bool Session::openDocument(const std::string& path) {
                        std::to_string(*newer) + "; this one reads up to " + std::to_string(kFormatVersion) + ").";
             return false;
         }
-        const std::optional<StoredDocument> doc = parseDocument(bytes);
+        // A file that cannot be read in full is read as far as it can be, as long as its text is there.
+        std::optional<StoredDocument> doc = parseDocument(bytes);
+        if (!doc) doc = salvageDocument(bytes);
         if (!doc) {
             message_ = "Could not open " + displayName(path) + ": the file is damaged.";
             return false;
         }
         olderFormat = doc->format < kFormatVersion;
+        damagedOnOpen_ = doc->damaged;
         acquireLock(path);
         editor_.setText(doc->current);
         editor_.setHighlights(fromStored(doc->highlights));
@@ -420,9 +428,17 @@ bool Session::openDocument(const std::string& path) {
         externalPath_.clear();
         savedText_ = doc->current;
         savedHighlights_ = editor_.highlights().all();
+        // The document goes on following its own rules. Text newer than the newest version has been
+        // waiting since before this session began; its time counts from now.
+        versionPolicy_ = VersionPolicy(doc->rules);
+        if (history_.size() == 0 || history_.at(history_.size() - 1).text != doc->current) {
+            versionPolicy_.noteEdit(clock_());
+        }
     } else {
+        damagedOnOpen_ = false;
         acquireLock(path);
         editor_.setText(bytes);
+        versionPolicy_ = VersionPolicy();
         history_ = VersionHistory();
         internalPath_.clear();
         externalPath_ = path;
@@ -437,9 +453,12 @@ bool Session::openDocument(const std::string& path) {
     mode_ = SessionMode::Editing;
     rememberRecent(path);
     if (readOnly_) {
-        message_ = "Opened " + displayName(path) + " read-only: another session has it open.";
+        message_ = "Opened " + displayName(path) + " read-only: another session has it open." +
+                   (damagedOnOpen_ ? " Part of the file was damaged; what could be read is shown." : "");
     } else if (olderFormat) {
-        offerUpgrade();
+        offerUpgrade();  // a damaged file is repaired by the upgrade, if it is agreed to
+    } else if (damagedOnOpen_) {
+        if (repairCurrent()) message_ = "Opened " + displayName(path) + "." + repairedNote();
     } else {
         message_ = "Opened " + displayName(path) + ".";
     }
@@ -451,26 +470,40 @@ void Session::offerUpgrade() {
         mode_ = SessionMode::ConfirmUpgrade;  // nothing is written until the user answers
         return;
     }
-    if (upgradeCurrent()) message_ = "Opened " + displayName(internalPath_) + " (upgraded to the current format).";
+    if (upgradeCurrent()) {
+        message_ = "Opened " + displayName(internalPath_) + " (upgraded to the current format)." + repairedNote();
+    }
 }
 
-bool Session::upgradeCurrent() {
-    // The old file is kept beside the new one, so an upgrade that turns out badly can be undone by
-    // hand. Backups from earlier upgrades are kept too (up to kMaxUpgradeBackups) and nothing is
+bool Session::upgradeCurrent() { return rewriteKeepingBackup(ReadOnlyReason::NotUpgraded, "upgrade"); }
+
+bool Session::repairCurrent() { return rewriteKeepingBackup(ReadOnlyReason::NotRepaired, "repair"); }
+
+bool Session::rewriteKeepingBackup(ReadOnlyReason reason, const std::string& action) {
+    // The old file is kept beside the new one, so a rewrite that turns out badly can be undone by
+    // hand. Backups from earlier ones are kept too (up to kMaxUpgradeBackups) and nothing is
     // rewritten unless the new copy was made.
     std::string original;
     if (!store_.read(internalPath_, original) || !addBackup(store_, internalPath_, original)) {
-        makeReadOnly(ReadOnlyReason::NotUpgraded);
-        message_ = "Could not upgrade " + displayName(internalPath_) + ": its backup could not be written.";
+        makeReadOnly(reason);
+        message_ = "Could not " + action + " " + displayName(internalPath_) + ": its backup could not be written.";
         return false;
     }
     if (!writeDocument(internalPath_, editor_.text(), history_, editor_.highlights().all())) {
-        makeReadOnly(ReadOnlyReason::NotUpgraded);
-        message_ = "Could not upgrade " + displayName(internalPath_) + ": writing the file failed.";
+        makeReadOnly(reason);
+        message_ = "Could not " + action + " " + displayName(internalPath_) + ": writing the file failed.";
         return false;
     }
     autosave_.noteSaved();
     return true;
+}
+
+std::string Session::repairedNote() const {
+    if (!damagedOnOpen_) return "";
+    const std::string backup = backupPathFor(internalPath_, 0);
+    const std::size_t slash = backup.find_last_of("\\/");
+    return " Part of the file was damaged and has been repaired; the original is kept as " +
+           (slash == std::string::npos ? backup : backup.substr(slash + 1)) + ".";
 }
 
 void Session::handleUpgradeConfirm(const KeyEvent& event) {
@@ -497,13 +530,14 @@ void Session::finishUpgrade(bool always) {
         remembered = settingsPath_.empty() || store_.write(settingsPath_, serializeSettings(settings_));
     }
     message_ = "Upgraded " + displayName(internalPath_) + (remembered ? "" : ", but the choice could not be saved") +
-               ". Earlier versions of bnote can no longer open it.";
+               ". Earlier versions of bnote can no longer open it." + repairedNote();
 }
 
 void Session::declineUpgrade() {
     mode_ = SessionMode::Editing;
     makeReadOnly(ReadOnlyReason::NotUpgraded);
-    message_ = "Opened " + displayName(internalPath_) + " read-only: it was not upgraded.";
+    message_ = "Opened " + displayName(internalPath_) + " read-only: it was not upgraded." +
+               (damagedOnOpen_ ? " Part of the file was damaged; what could be read is shown." : "");
 }
 
 void Session::offerOpenChoices(std::vector<OpenChoice> choices) {
@@ -679,6 +713,7 @@ void Session::setClipboardWriter(std::function<bool(const std::string&)> writer)
 
 void Session::requestExit() {
     if (!dirty()) {
+        recordVersionOnClose();
         quit_ = true;
         return;
     }
@@ -703,7 +738,7 @@ void Session::saveAndExit() {
         openPrompt(SaveTarget::Internal);
         return;
     }
-    if (save()) {
+    if (save(SaveReason::Close)) {
         quit_ = true;
     } else {
         mode_ = SessionMode::Editing;  // the save error is shown; the user keeps editing
@@ -831,7 +866,7 @@ void Session::confirmPrompt() {
             message_ = "That document is open in another session.";
             return;
         }
-        if (!saveInternal(*path)) return;
+        if (!saveInternal(*path, quitAfterSave_ ? SaveReason::Close : SaveReason::Manual)) return;
         internalPath_ = *path;
     } else {
         // Windows drops trailing dots and spaces from a file name, so compare and
@@ -871,6 +906,7 @@ void Session::confirmPrompt() {
 
 void Session::quit() {
     if (!dirty()) {
+        recordVersionOnClose();
         quit_ = true;
         return;
     }
@@ -881,7 +917,7 @@ void Session::quit() {
     }
     // Second press: a named internal document is saved rather than lost. If that
     // save fails, keep running and show the error.
-    if (!internalPath_.empty() && !saveInternal(internalPath_)) return;
+    if (!internalPath_.empty() && !saveInternal(internalPath_, SaveReason::Close)) return;
     quit_ = true;
 }
 
@@ -921,7 +957,7 @@ void Session::startColor() {
     if (!holdReporting_) chord_ = Chord::Color;
     mixColor_.reset();
     message_ = colorMessage();
-    if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+    noteEdit();
 }
 
 bool Session::continueChord(Chord chord, const KeyEvent& event) {
@@ -955,7 +991,7 @@ bool Session::applyColorKey(const KeyEvent& event) {
     } else {
         return false;
     }
-    if (!internalPath_.empty()) autosave_.noteEdit(clock_());
+    noteEdit();
     return true;
 }
 
@@ -1005,23 +1041,50 @@ std::string Session::colorMessage() const {
                                               : "r g b to mix, Backspace removes, other key done.");
 }
 
-bool Session::save() {
-    if (!internalPath_.empty()) return saveInternal(internalPath_);
+bool Session::save(SaveReason reason) {
+    if (!internalPath_.empty()) return saveInternal(internalPath_, reason);
     return saveExternal(externalPath_);
 }
 
-bool Session::saveInternal(const std::string& path) {
+void Session::noteEdit() {
+    if (internalPath_.empty()) return;
+    const std::int64_t now = clock_();
+    autosave_.noteEdit(now);
+    versionPolicy_.noteEdit(now);
+}
+
+void Session::recordVersionOnClose() {
+    // Nothing is written while the question about upgrading is open, or by a session that may not write.
+    if (internalPath_.empty() || readOnly_ || mode_ == SessionMode::ConfirmUpgrade) return;
+    if (history_.size() > 0 && history_.at(history_.size() - 1).text == editor_.text()) return;
+    saveInternal(internalPath_, SaveReason::Close);
+}
+
+bool Session::saveInternal(const std::string& path, SaveReason reason) {
     const std::string text = editor_.text();
-    VersionHistory next = history_;
-    if (next.size() == 0 || next.at(next.size() - 1).text != text) {
-        next.record(text, clock_());
+    const std::int64_t now = clock_();
+    const std::string newest = history_.size() == 0 ? std::string() : history_.at(history_.size() - 1).text;
+
+    // The text is always written as the document's current text; whether it also becomes a version
+    // depends on why it is being saved. A document with no version at all gets its first when it is
+    // saved by hand or closed; an autosave of one waits for the rules, like any other.
+    std::optional<VersionTrigger> trigger;
+    if (history_.size() == 0 || newest != text) {
+        switch (reason) {
+        case SaveReason::Manual:   trigger = VersionTrigger::Manual; break;
+        case SaveReason::Close:    trigger = VersionTrigger::Close; break;
+        case SaveReason::Autosave: trigger = versionPolicy_.due(now, newest, text); break;
+        }
     }
+    VersionHistory next = history_;
+    if (trigger) next.record(text, now, *trigger);
     const std::vector<Highlight>& highlights = editor_.highlights().all();
     if (!writeDocument(path, text, next, highlights)) {
         message_ = "Could not save: writing the file failed.";
         return false;
     }
     history_ = std::move(next);
+    if (history_.size() > 0 && history_.at(history_.size() - 1).text == text) versionPolicy_.noteRecorded();
     savedText_ = text;
     savedHighlights_ = highlights;
     autosave_.noteSaved();
@@ -1032,7 +1095,9 @@ bool Session::saveInternal(const std::string& path) {
 
 bool Session::writeDocument(const std::string& path, const std::string& text, const VersionHistory& history,
                             const std::vector<Highlight>& highlights) {
-    return store_.write(path, serializeDocument(StoredDocument{text, history.versions(), toStored(highlights)}));
+    StoredDocument doc{text, history.versions(), toStored(highlights)};
+    doc.rules = versionPolicy_.rules();
+    return store_.write(path, serializeDocument(doc));
 }
 
 bool Session::saveExternal(const std::string& path) {
@@ -1056,7 +1121,7 @@ void Session::revertSelected() {
 
     VersionHistory next = history_;
     // Keep unsaved edits as a version, so reverting never loses text.
-    if (next.at(next.size() - 1).text != current) next.record(current, now);
+    if (next.at(next.size() - 1).text != current) next.record(current, now, VersionTrigger::Revert);
     next.revertTo(selection_, now);
 
     // Versions hold no highlights. The current ones stay, cut to fit the restored text.
@@ -1067,6 +1132,7 @@ void Session::revertSelected() {
         return;
     }
     history_ = std::move(next);
+    versionPolicy_.noteRecorded();
     editor_.setText(restored);
     editor_.setHighlights(kept);
     savedText_ = restored;

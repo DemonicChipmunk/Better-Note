@@ -315,8 +315,9 @@ TEST_F(SessionTest, AutosaveRunsTenSecondsAfterEdit) {
     now = 2010;
     session.tick();
     EXPECT_EQ(store.writes, writesAfterFirstSave + 1);
-    EXPECT_EQ(session.history().size(), 2u);
-    EXPECT_EQ(session.history().at(1).text, "ab");
+    // The text is saved, but a change this small is not a new version (see SessionVersionTest).
+    EXPECT_EQ(bnote::parseDocument(store.files[pathFor("notes")])->current, "ab");
+    EXPECT_EQ(session.history().size(), 1u);
     // Nothing left to save.
     now = 3000;
     session.tick();
@@ -341,7 +342,7 @@ TEST_F(SessionTest, FailedAutosaveRetriesAfterIdleIntervalNotEveryTick) {
     now = 2020;
     session.tick();
     EXPECT_EQ(store.writes, writes + 1);
-    EXPECT_EQ(session.history().size(), 2u);
+    EXPECT_EQ(bnote::parseDocument(store.files[pathFor("notes")])->current, "ab");
 }
 
 TEST_F(SessionTest, UnnamedDocumentDoesNotAutosave) {
@@ -1715,10 +1716,15 @@ TEST_F(SessionColorChordTest, ReopeningADocumentRestoresTheColors) {
     EXPECT_FALSE(other.hasUnsavedChanges());
 }
 
-TEST_F(SessionColorChordTest, OpeningADocumentWithAnInvalidColorIsRefusedAsDamaged) {
-    store.files[pathFor("notes")] = "BNOTE 1\nCURRENT 2\nhiVERSIONS 0\nHIGHLIGHTS 1\n0 0 0 1 9\n";
-    EXPECT_FALSE(session.openDocument(pathFor("notes")));
+TEST_F(SessionColorChordTest, ADocumentWithAnInvalidColorOpensWithoutHighlightsAndIsRepaired) {
+    const std::string damaged = "BNOTE 2\nCURRENT 2\nhiVERSIONS 0\nHIGHLIGHTS 1\n0 0 0 1 9\n";
+    store.files[pathFor("notes")] = damaged;
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_EQ(editorText(), "hi");
+    EXPECT_TRUE(session.editor().highlights().empty());
     EXPECT_NE(session.message().find("damaged"), std::string::npos);
+    EXPECT_EQ(store.files[pathFor("notes") + ".bak"], damaged);  // what was there is kept
+    EXPECT_TRUE(bnote::parseDocument(store.files[pathFor("notes")]).has_value());
 }
 
 TEST_F(SessionColorChordTest, ADocumentOpenInAnotherSessionRefusesTheChord) {
@@ -2719,10 +2725,15 @@ TEST_F(SessionLegacyFileTest, AnOldFileThatIsOpenElsewhereIsStillReadOnlyAndRead
     EXPECT_EQ(store.files[pathFor("old")], legacyHighlightFile());
 }
 
-TEST_F(SessionLegacyFileTest, ADamagedHighlightLineIsStillReportedAsDamaged) {
-    store.files[pathFor("bad")] = "BNOTE 1\nCURRENT 2\nhiVERSIONS 0\nHIGHLIGHTS 1\n0 0 0\n";
-    EXPECT_FALSE(session.openDocument(pathFor("bad")));
-    EXPECT_NE(session.message().find("damaged"), std::string::npos);
+TEST_F(SessionLegacyFileTest, ADamagedHighlightLineStillOpensTheTextAndAsksBeforeUpgradingIt) {
+    const std::string damaged = "BNOTE 1\nCURRENT 2\nhiVERSIONS 0\nHIGHLIGHTS 1\n0 0 0\n";
+    store.files[pathFor("bad")] = damaged;
+    ASSERT_TRUE(session.openDocument(pathFor("bad")));
+    EXPECT_EQ(editorText(), "hi");
+    EXPECT_TRUE(highlights().empty());
+    EXPECT_EQ(session.mode(), SessionMode::ConfirmUpgrade);  // it is in an old format, so it asks first
+    EXPECT_EQ(store.files[pathFor("bad")], damaged);
+    EXPECT_EQ(store.writes, 0);
 }
 
 // ---- documents saved in a newer format than this bnote knows ----
@@ -3306,3 +3317,520 @@ TEST_F(SessionUpgradeTest, OpeningAnOldFileFromThePickerAsksToo) {
     EXPECT_TRUE(asking());
 }
 
+
+// ---- when versions are recorded ----
+//
+// Autosave keeps the text safe but only records a version when enough has changed or enough time has
+// passed (the document's rules). Saving by hand and closing the document always record one.
+
+namespace {
+
+class SessionVersionTest : public SessionTest {
+protected:
+    std::optional<bnote::StoredDocument> stored(const std::string& name) {
+        return bnote::parseDocument(store.files[pathFor(name)]);
+    }
+    // A named document holding `text` with its first version, recorded by hand at time 1000.
+    void saved(const std::string& name, const std::string& text) {
+        type(text);
+        saveAs(name);
+    }
+    // Types `text` at time `at`, then lets the ten idle seconds pass so that the autosave runs.
+    void editAndAutosave(const std::string& text, std::int64_t at) {
+        now = at;
+        type(text);
+        now = at + 10;
+        session.tick();
+    }
+    std::vector<bnote::VersionTrigger> triggers(const std::string& name) {
+        std::vector<bnote::VersionTrigger> result;
+        const std::optional<bnote::StoredDocument> doc = stored(name);
+        if (doc) {
+            for (const bnote::StoredVersion& v : doc->versions) result.push_back(v.trigger);
+        }
+        return result;
+    }
+    // A document in the store that is open in no session, with `rules`.
+    void store_(const std::string& name, const bnote::StoredDocument& doc) {
+        store.files[pathFor(name)] = bnote::serializeDocument(doc);
+    }
+    // Opens a document holding `text`, whose only version is that text, following `rules`.
+    void openWith(const std::string& name, const std::string& text, const bnote::VersionRules& rules) {
+        bnote::StoredDocument doc{text, {{1, text, bnote::VersionTrigger::Manual}}};
+        doc.rules = rules;
+        store_(name, doc);
+        ASSERT_TRUE(session.openDocument(pathFor(name)));
+    }
+};
+
+using bnote::VersionTrigger;
+
+// Seconds of its own and nothing else of its own, so that the time rule can be seen alone.
+const bnote::VersionRules kSixHundredSeconds{std::nullopt, std::nullopt, 600};
+
+}  // namespace
+
+TEST_F(SessionVersionTest, TheFirstSaveRecordsAVersionSavedByHand) {
+    saved("notes", "a");
+    ASSERT_EQ(stored("notes")->versions.size(), 1u);
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual}));
+}
+
+TEST_F(SessionVersionTest, NewDocumentsAreSavedWithTheDefaultRules) {
+    saved("notes", "a");
+    EXPECT_EQ(stored("notes")->rules, bnote::VersionRules{});
+    EXPECT_NE(store.files[pathFor("notes")].find("POLICY auto auto auto\n"), std::string::npos);
+}
+
+TEST_F(SessionVersionTest, SavingByHandRecordsAVersionHoweverLittleChanged) {
+    saved("notes", "a");
+    type("b");
+    press(KeyType::Save);
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Manual}));
+    EXPECT_EQ(session.history().size(), 2u);
+}
+
+TEST_F(SessionVersionTest, AnAutosaveOfASmallChangeSavesTheTextButRecordsNoVersion) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);
+    const auto doc = stored("notes");
+    ASSERT_TRUE(doc.has_value());
+    EXPECT_EQ(doc->current, "ab");
+    EXPECT_EQ(doc->versions.size(), 1u);
+    EXPECT_EQ(session.history().size(), 1u);
+    EXPECT_FALSE(session.hasUnsavedChanges());
+}
+
+TEST_F(SessionVersionTest, AnAutosaveRecordsAVersionOnceEnoughCharactersHaveChanged) {
+    bnote::StoredDocument own{"a", {{1, "a", VersionTrigger::Manual}}};
+    own.rules = bnote::VersionRules{200, std::nullopt, 600};  // a rule of its own, so the size of the text does not matter
+    store_("notes", own);
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    editAndAutosave(std::string(199, 'x'), 2000);
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);  // 199 characters: not yet
+    editAndAutosave("x", 2100);                       // 200
+    const auto doc = stored("notes");
+    ASSERT_EQ(doc->versions.size(), 2u);
+    EXPECT_EQ(doc->versions[1].trigger, VersionTrigger::Characters);
+    EXPECT_EQ(doc->versions[1].text, "a" + std::string(200, 'x'));
+    EXPECT_EQ(doc->versions[1].unixSeconds, 2110);
+    EXPECT_EQ(session.history().size(), 2u);
+}
+
+TEST_F(SessionVersionTest, WithNoCharacterRuleASmallDocumentNeedsTwentyCharactersChanged) {
+    saved("notes", "a");
+    editAndAutosave(std::string(19, 'x'), 2000);
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);
+    editAndAutosave("x", 2100);  // 20
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Characters}));
+}
+
+TEST_F(SessionVersionTest, WithNoCharacterRuleABiggerDocumentNeedsATenthOfItChanged) {
+    const std::string text(1000, 'a');
+    store_("notes", {text, {{1, text, VersionTrigger::Manual}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    editAndAutosave(std::string(110, 'x'), 2000);  // 110 of 1110: a tenth of that is 111
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);
+    editAndAutosave("x", 2100);  // 111 of 1111
+    const auto doc = stored("notes");
+    ASSERT_EQ(doc->versions.size(), 2u);
+    EXPECT_EQ(doc->versions[1].trigger, VersionTrigger::Characters);
+    EXPECT_EQ(doc->rules, bnote::VersionRules{});  // still no rule of its own
+}
+
+TEST_F(SessionVersionTest, WithNoSecondsRuleASmallDocumentWaitsAMinute) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);  // the first edit after the version at 1000
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);
+    editAndAutosave("c", 2050);  // 2060: 60 seconds after it
+    const auto doc = stored("notes");
+    ASSERT_EQ(doc->versions.size(), 2u);
+    EXPECT_EQ(doc->versions[1].trigger, VersionTrigger::Time);
+    EXPECT_FALSE(doc->rules.seconds.has_value());  // still none of its own
+}
+
+TEST_F(SessionVersionTest, WithNoSecondsRuleABiggerDocumentWaitsOneSecondForEveryFiveCharacters) {
+    const std::string text(3000, 'a');
+    store_("notes", {text, {{1, text, VersionTrigger::Manual}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    editAndAutosave("x", 2000);
+    editAndAutosave("y", 2500);  // 510 seconds: not yet
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);
+    editAndAutosave("z", 2590);  // 2600: 600 seconds, for 3003 characters
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Time}));
+}
+
+TEST_F(SessionVersionTest, AnAutosaveRecordsAVersionOnceEnoughTimeHasPassedSinceTheFirstEdit) {
+    openWith("notes", "a", kSixHundredSeconds);
+    editAndAutosave("b", 2000);  // the first edit after the version at 1000
+    editAndAutosave("c", 2500);  // autosaves do not restart the clock
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);
+    editAndAutosave("d", 2590);  // 2600: 600 seconds after the first edit
+    const auto doc = stored("notes");
+    ASSERT_EQ(doc->versions.size(), 2u);
+    EXPECT_EQ(doc->versions[1].trigger, VersionTrigger::Time);
+    EXPECT_EQ(doc->versions[1].text, "abcd");
+}
+
+TEST_F(SessionVersionTest, AfterAVersionIsRecordedTheTimeStartsOverFromTheNextEdit) {
+    openWith("notes", "a", kSixHundredSeconds);
+    editAndAutosave("b", 2000);
+    editAndAutosave("c", 2590);  // a version at 2600
+    ASSERT_EQ(stored("notes")->versions.size(), 2u);
+    editAndAutosave("d", 2700);
+    EXPECT_EQ(stored("notes")->versions.size(), 2u);
+    editAndAutosave("e", 3290);  // 3300: 600 seconds after 2700
+    EXPECT_EQ(stored("notes")->versions.size(), 3u);
+}
+
+TEST_F(SessionVersionTest, SavingByHandAlsoStartsTheTimeOver) {
+    openWith("notes", "a", kSixHundredSeconds);
+    editAndAutosave("b", 2000);
+    now = 2400;
+    press(KeyType::Save);  // a version by hand
+    editAndAutosave("c", 2500);
+    editAndAutosave("d", 2990);  // 3000: only 500 seconds after the first edit that followed the save by hand
+    EXPECT_EQ(stored("notes")->versions.size(), 2u);
+    editAndAutosave("e", 3090);  // 3100: 600
+    EXPECT_EQ(stored("notes")->versions.size(), 3u);
+    EXPECT_EQ(triggers("notes").back(), VersionTrigger::Time);
+}
+
+TEST_F(SessionVersionTest, ClosingRecordsAVersionOfTextThatWasOnlyAutosaved) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);
+    now = 2100;
+    session.saveOnClose();
+    const auto doc = stored("notes");
+    ASSERT_EQ(doc->versions.size(), 2u);
+    EXPECT_EQ(doc->versions[1].trigger, VersionTrigger::Close);
+    EXPECT_EQ(doc->versions[1].text, "ab");
+    EXPECT_EQ(doc->versions[1].unixSeconds, 2100);
+}
+
+TEST_F(SessionVersionTest, ClosingWithEditsNotYetAutosavedRecordsThemToo) {
+    saved("notes", "a");
+    type("b");
+    session.saveOnClose();
+    const auto doc = stored("notes");
+    EXPECT_EQ(doc->current, "ab");
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Close}));
+}
+
+TEST_F(SessionVersionTest, ClosingADocumentWhoseNewestVersionIsItsTextWritesNothing) {
+    saved("notes", "a");
+    const int writes = store.writes;
+    session.saveOnClose();
+    EXPECT_EQ(store.writes, writes);
+}
+
+TEST_F(SessionVersionTest, QuittingARecentlyAutosavedDocumentRecordsAVersion) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Close}));
+}
+
+TEST_F(SessionVersionTest, QuittingWithUnsavedEditsRecordsThemAsTheCloseVersion) {
+    saved("notes", "a");
+    type("b");
+    press(KeyType::Quit);  // warns
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Close}));
+    EXPECT_EQ(stored("notes")->current, "ab");
+}
+
+TEST_F(SessionVersionTest, QuittingWithNothingNewWritesNothing) {
+    saved("notes", "a");
+    const int writes = store.writes;
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(store.writes, writes);
+}
+
+TEST_F(SessionVersionTest, ExitingWithCtrlCRecordsAVersionOfAutosavedText) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);
+    press(KeyType::Copy);  // nothing selected: exit
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Close}));
+}
+
+TEST_F(SessionVersionTest, SaveAndExitRecordsTheCloseVersion) {
+    saved("notes", "a");
+    type("b");
+    press(KeyType::Copy);
+    ASSERT_EQ(session.mode(), SessionMode::ConfirmExit);
+    press(KeyType::Char, U's');
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Close}));
+}
+
+TEST_F(SessionVersionTest, DiscardAndExitWritesNothing) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);
+    type("c");  // not autosaved
+    const int writes = store.writes;
+    press(KeyType::Copy);
+    press(KeyType::Char, U'd');
+    EXPECT_TRUE(session.quitRequested());
+    EXPECT_EQ(store.writes, writes);
+    EXPECT_EQ(stored("notes")->current, "ab");
+}
+
+TEST_F(SessionVersionTest, AVersionThatCannotBeWrittenAtCloseDoesNotKeepTheDocumentOpen) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);  // the text is safe in the file already
+    store.failWrites = true;
+    press(KeyType::Quit);
+    EXPECT_TRUE(session.quitRequested());
+}
+
+TEST_F(SessionVersionTest, RevertingKeepsAutosavedTextAndRecordsBothVersionsAsReverts) {
+    saved("notes", "a");
+    editAndAutosave("b", 2000);  // "ab" is in the file but is no version
+    press(KeyType::History);
+    press(KeyType::Char, U'r');
+    EXPECT_EQ(editorText(), "a");
+    const auto doc = stored("notes");
+    ASSERT_EQ(doc->versions.size(), 3u);
+    EXPECT_EQ(doc->versions[1].text, "ab");
+    EXPECT_EQ(triggers("notes"),
+              (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Revert, VersionTrigger::Revert}));
+}
+
+TEST_F(SessionVersionTest, AnAutosaveThatChangesOnlyHighlightsRecordsNoVersion) {
+    saved("notes", "hello");
+    press(KeyType::Home);
+    press(KeyType::ShiftRight);
+    press(KeyType::ShiftRight);
+    press(KeyType::Highlight);
+    now = 2000;
+    session.tick();
+    now = 2010;
+    session.tick();
+    EXPECT_EQ(stored("notes")->highlights.size(), 1u);
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);
+}
+
+TEST_F(SessionVersionTest, ADocumentOpenedWithTextNewerThanItsVersionsCountsTimeFromWhenItWasOpened) {
+    bnote::StoredDocument ahead{"abc", {{1, "ab", VersionTrigger::Manual}}};
+    ahead.rules = kSixHundredSeconds;
+    store_("notes", ahead);
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    editAndAutosave("d", 1595);  // 1605: 605 seconds after it was opened
+    const auto doc = stored("notes");
+    ASSERT_EQ(doc->versions.size(), 2u);
+    EXPECT_EQ(doc->versions[1].trigger, VersionTrigger::Time);
+}
+
+TEST_F(SessionVersionTest, ADocumentFollowsItsOwnRules) {
+    bnote::StoredDocument doc{"abc", {{1, "abc", VersionTrigger::Manual}}};
+    doc.rules = bnote::VersionRules{5, std::nullopt, 0};
+    store_("notes", doc);
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+
+    editAndAutosave("1234", 2000);  // 4 characters: below its 5
+    EXPECT_EQ(stored("notes")->versions.size(), 1u);
+    editAndAutosave("5", 2100);     // 5
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual, VersionTrigger::Characters}));
+
+    editAndAutosave("z", 900000);   // its time rule is off, however long it has been
+    EXPECT_EQ(stored("notes")->versions.size(), 2u);
+    EXPECT_EQ(stored("notes")->rules, (bnote::VersionRules{5, std::nullopt, 0}));
+}
+
+TEST_F(SessionVersionTest, ADocumentWithNoVersionsGetsItsFirstWhenSavedByHand) {
+    store_("notes", {"abc", {}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    press(KeyType::Save);
+    EXPECT_EQ(triggers("notes"), (std::vector<VersionTrigger>{VersionTrigger::Manual}));
+}
+
+TEST_F(SessionVersionTest, ADocumentOpenInAnotherSessionRecordsNothingWhenClosed) {
+    saved("notes", "a");
+    Session other{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(other.openDocument(pathFor("notes")));
+    ASSERT_TRUE(other.readOnly());
+    const int writes = store.writes;
+    other.saveOnClose();
+    other.handle(KeyEvent{KeyType::Quit});
+    EXPECT_EQ(store.writes, writes);
+}
+
+TEST_F(SessionVersionTest, AnUpgradeQuestionLeavesTheFileAloneEvenAtClose) {
+    const std::string old = "BNOTE 1\nCURRENT 3\nabcVERSIONS 1\nVERSION 0 1 2\nab";
+    store.files[pathFor("old")] = old;
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    ASSERT_EQ(session.mode(), SessionMode::ConfirmUpgrade);
+    session.saveOnClose();
+    EXPECT_EQ(store.files[pathFor("old")], old);
+    EXPECT_EQ(store.writes, 0);
+}
+
+// ---- opening a damaged document ----
+
+namespace {
+
+class SessionSalvageTest : public SessionVersionTest {
+protected:
+    // A document whose last version is cut off partway, so that only its first two versions can be read.
+    static std::string cutOff() {
+        const bnote::StoredDocument doc{"current text",
+                                        {{1, "one", VersionTrigger::Manual},
+                                         {2, "one two", VersionTrigger::Time},
+                                         {3, "one two three", VersionTrigger::Close}}};
+        std::string bytes = bnote::serializeDocument(doc);
+        bytes.resize(bytes.size() - 4);
+        return bytes;
+    }
+    std::string backupOf(const std::string& name, int age = 0) {
+        const std::string path = pathFor(name) + ".bak";
+        return store.files[age == 0 ? path : path + "." + std::to_string(age)];
+    }
+};
+
+}  // namespace
+
+TEST_F(SessionSalvageTest, TheTextAndTheVersionsBeforeTheDamageAreOpened) {
+    store.files[pathFor("notes")] = cutOff();
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_EQ(editorText(), "current text");
+    EXPECT_EQ(session.history().size(), 2u);
+    EXPECT_EQ(session.history().at(1).text, "one two");
+    EXPECT_FALSE(session.readOnly());
+    EXPECT_FALSE(session.hasUnsavedChanges());
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+}
+
+TEST_F(SessionSalvageTest, TheDamagedFileIsKeptAsABackupAndTheDocumentRewrittenWhole) {
+    store.files[pathFor("notes")] = cutOff();
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_EQ(backupOf("notes"), cutOff());
+    const auto doc = stored("notes");  // it reads in full now
+    ASSERT_TRUE(doc.has_value());
+    EXPECT_FALSE(doc->damaged);
+    EXPECT_EQ(doc->current, "current text");
+    EXPECT_EQ(doc->versions.size(), 2u);
+}
+
+TEST_F(SessionSalvageTest, TheMessageSaysWhatWasWrongAndWhereTheOriginalIs) {
+    store.files[pathFor("notes")] = cutOff();
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_NE(session.message().find("damaged"), std::string::npos);
+    EXPECT_NE(session.message().find("notes.bnote.bak"), std::string::npos);
+    EXPECT_EQ(session.message().find("Could not"), std::string::npos);
+}
+
+TEST_F(SessionSalvageTest, OpeningItAgainFindsAnIntactFileAndMakesNoMoreBackups) {
+    store.files[pathFor("notes")] = cutOff();
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));  // the file is whole now
+    EXPECT_EQ(session.message().find("damaged"), std::string::npos);
+    EXPECT_EQ(store.files.count(pathFor("notes") + ".bak.1"), 0u);
+    EXPECT_EQ(backupOf("notes"), cutOff());
+}
+
+TEST_F(SessionSalvageTest, TheRepairedDocumentIsEditedAndSavedAsUsual) {
+    store.files[pathFor("notes")] = cutOff();
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    type("!");
+    press(KeyType::Save);
+    const auto doc = stored("notes");
+    EXPECT_EQ(doc->current, "current text!");  // the cursor starts at the end
+    EXPECT_EQ(doc->versions.size(), 3u);
+}
+
+TEST_F(SessionSalvageTest, WithoutABackupTheDocumentIsOpenedReadOnlyAndTheFileIsNotTouched) {
+    store.files[pathFor("notes")] = cutOff();
+    store.failingPaths.insert(pathFor("notes") + ".bak");
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(editorText(), "current text");
+    EXPECT_EQ(store.files[pathFor("notes")], cutOff());
+    EXPECT_NE(session.message().find("backup"), std::string::npos);
+    type("x");
+    EXPECT_EQ(editorText(), "current text");  // nothing can be changed
+    EXPECT_NE(session.message().find("damaged"), std::string::npos);
+}
+
+TEST_F(SessionSalvageTest, IfTheRewriteFailsTheOriginalStaysAndTheDocumentIsReadOnly) {
+    store.files[pathFor("notes")] = cutOff();
+    store.failingPaths.insert(pathFor("notes"));
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("notes")], cutOff());
+}
+
+TEST_F(SessionSalvageTest, ADocumentOpenInAnotherSessionIsShownButNotRepaired) {
+    store.files[pathFor("notes")] = cutOff();
+    Session first{store, [this] { return now; }, kDefaultDir};
+    ASSERT_TRUE(first.openDocument(pathFor("notes")));
+    store.files[pathFor("notes")] = cutOff();  // as if it had not been repaired
+    store.files.erase(pathFor("notes") + ".bak");
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(editorText(), "current text");
+    EXPECT_EQ(store.files[pathFor("notes")], cutOff());
+    EXPECT_EQ(store.files.count(pathFor("notes") + ".bak"), 0u);
+}
+
+TEST_F(SessionSalvageTest, DamagedHighlightsAreLeftOutAndTheRestIsKept) {
+    bnote::StoredDocument doc{"hello", {{1, "hello", VersionTrigger::Manual}}, {{0, 0, 0, 2, 1}}};
+    std::string bytes = bnote::serializeDocument(doc);
+    bytes.replace(bytes.find("HIGHLIGHTS 1"), 12, "HIGHLIGHTS 4");
+    store.files[pathFor("notes")] = bytes;
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_EQ(editorText(), "hello");
+    EXPECT_EQ(session.history().size(), 1u);
+    EXPECT_TRUE(session.editor().highlights().empty());
+    EXPECT_EQ(backupOf("notes"), bytes);
+}
+
+TEST_F(SessionSalvageTest, ADamagedFileInAnOlderFormatAsksBeforeUpgradingAndBacksUpWhenAgreed) {
+    const std::string old = "BNOTE 1\nCURRENT 3\nabcVERSIONS 2\nVERSION 0 1 2\nabVERSION 1 2 9\nab";
+    store.files[pathFor("old")] = old;
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    EXPECT_EQ(session.mode(), SessionMode::ConfirmUpgrade);
+    EXPECT_EQ(store.files[pathFor("old")], old);
+    EXPECT_EQ(store.writes, 0);
+    EXPECT_EQ(session.history().size(), 1u);
+
+    type("y");
+    EXPECT_EQ(session.mode(), SessionMode::Editing);
+    EXPECT_EQ(store.files[pathFor("old") + ".bak"], old);
+    const auto doc = stored("old");
+    ASSERT_TRUE(doc.has_value());
+    EXPECT_EQ(doc->format, 2);
+    EXPECT_EQ(doc->current, "abc");
+    EXPECT_EQ(doc->versions.size(), 1u);
+}
+
+TEST_F(SessionSalvageTest, DecliningTheUpgradeOfADamagedFileLeavesItAlone) {
+    const std::string old = "BNOTE 1\nCURRENT 3\nabcVERSIONS 2\nVERSION 0 1 2\nabVERSION 1 2 9\nab";
+    store.files[pathFor("old")] = old;
+    ASSERT_TRUE(session.openDocument(pathFor("old")));
+    type("n");
+    EXPECT_TRUE(session.readOnly());
+    EXPECT_EQ(store.files[pathFor("old")], old);
+    EXPECT_EQ(store.files.count(pathFor("old") + ".bak"), 0u);
+    EXPECT_EQ(editorText(), "abc");
+}
+
+TEST_F(SessionSalvageTest, AFileWhoseTextCannotBeReadIsStillRefusedAsDamaged) {
+    store.files[pathFor("bad")] = "BNOTE 2\nCURRENT 99\nabc";
+    EXPECT_FALSE(session.openDocument(pathFor("bad")));
+    EXPECT_NE(session.message().find("damaged"), std::string::npos);
+    EXPECT_EQ(store.writes, 0);
+}
+
+TEST_F(SessionSalvageTest, ADocumentWithNoDamageIsOpenedWithoutAnyBackup) {
+    store_("notes", {"a", {{1, "a", VersionTrigger::Manual}}});
+    ASSERT_TRUE(session.openDocument(pathFor("notes")));
+    EXPECT_EQ(store.files.count(pathFor("notes") + ".bak"), 0u);
+    EXPECT_EQ(session.message().find("damaged"), std::string::npos);
+    EXPECT_EQ(store.writes, 0);
+}

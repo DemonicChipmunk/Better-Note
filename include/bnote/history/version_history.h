@@ -14,9 +14,9 @@ class VersionHistory {
 public:
     explicit VersionHistory(std::vector<StoredVersion> versions = {});
 
-    // Appends a version; no de-duplication.
-    void record(std::string text, std::int64_t unixSeconds);
-    // Records a copy of version `index` as the newest version.
+    // Appends a version, with the reason it was recorded; no de-duplication.
+    void record(std::string text, std::int64_t unixSeconds, VersionTrigger trigger = VersionTrigger::Unknown);
+    // Records a copy of version `index` as the newest version (a Revert).
     void revertTo(std::size_t index, std::int64_t unixSeconds);
 
     std::size_t size() const;

@@ -7,12 +7,12 @@ namespace bnote {
 VersionHistory::VersionHistory(std::vector<StoredVersion> versions)
     : versions_(std::move(versions)) {}
 
-void VersionHistory::record(std::string text, std::int64_t unixSeconds) {
-    versions_.push_back(StoredVersion{unixSeconds, std::move(text)});
+void VersionHistory::record(std::string text, std::int64_t unixSeconds, VersionTrigger trigger) {
+    versions_.push_back(StoredVersion{unixSeconds, std::move(text), trigger});
 }
 
 void VersionHistory::revertTo(std::size_t index, std::int64_t unixSeconds) {
-    record(versions_.at(index).text, unixSeconds);
+    record(versions_.at(index).text, unixSeconds, VersionTrigger::Revert);
 }
 
 std::size_t VersionHistory::size() const { return versions_.size(); }

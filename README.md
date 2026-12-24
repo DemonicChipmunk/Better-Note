@@ -118,6 +118,40 @@ version are in format 2, so 0.1.2 and earlier report them as damaged. If you ope
 saved in a newer format than yours, bnote names the format, says it was saved by a newer
 bnote, and leaves the file alone; install a newer bnote to open it.
 
+Format 2 is laid out like this. The text and each version are stored with their length in
+bytes, so nothing in them is ever mistaken for part of the layout:
+
+    BNOTE 2
+    CURRENT <bytes>
+    <the current text>POLICY <characters> <percent> <seconds>
+    VERSIONS <count>
+    VERSION <index> <unix seconds> <bytes> <reason>
+    <the text of that version>
+    ...
+    HIGHLIGHTS <count>
+    <startRow> <startCol> <endRow> <endCol> <color>
+    ...
+
+`CURRENT` is the text you were editing when the file was last written, and it may be newer
+than the newest version: autosave writes it without recording a version. `POLICY` holds the
+document's rules for recording versions (see [When a version is recorded](#when-a-version-is-recorded));
+each of the three is a number or `auto`.
+`<reason>` says why a version was recorded: `manual`, `close`, `characters`, `time` or
+`revert`. A document written by an earlier bnote has no `POLICY` line, and its versions
+have no reason; they open with the default rules and are written without a reason until they
+are recorded anew. The `HIGHLIGHTS` block is only there when the document has highlights.
+
+### Damaged documents
+
+A document that cannot be read in full is not refused if its text can be read. It opens with
+that text and the versions that come before the damage; highlights are kept only if they are
+all intact. Like an upgrade, it first copies the file to `<name>.bnote.bak` (the same backups
+as below) and then writes the document back whole, and the status line says so. If the copy
+cannot be made or the file cannot be rewritten, the document opens read-only and the file is
+left as it was. A document that is open in another session is shown read-only and not repaired.
+A damaged document in an older format asks about upgrading first, and is repaired as part of
+the upgrade. A file whose text cannot be read is still reported as damaged.
+
 ### Upgrading older documents
 
 Opening a document saved by an earlier bnote asks before it is touched:
@@ -150,10 +184,55 @@ always saved in the current format, and plain text files are not affected.
 Ctrl+S saves the document in bnote's own storage folder,
 `%LOCALAPPDATA%\bnote\documents\<name>.bnote`. A new document asks for a name
 first. Each document is a single text file that holds the current text and
-every saved version, which Ctrl+R lists so you can revert to one.
+the versions recorded so far, which Ctrl+R lists so you can revert to one.
 
 Documents saved this way autosave: 10 seconds after your last edit, or 180
 seconds after the first unsaved edit if you keep typing without a pause.
+
+### When a version is recorded
+
+Autosave keeps your text safe, but it does not record a version every time, or the
+history would fill with entries that differ by a letter. A version of the text is recorded
+when:
+
+- you save with F2 or Ctrl+S and the text has changed since the newest version,
+- you close the document (Ctrl+Q, Ctrl+C to exit, or closing the console window), if the
+  text has changed since the newest version, including text that was only autosaved,
+- an autosave finds that enough characters differ from the newest version (see the rules
+  below), or
+- an autosave finds that enough time has passed since the first change after the newest
+  version. The time is checked when autosave runs, and typing more does not restart it.
+
+Reverting keeps your latest text as a version first, so a revert never loses anything.
+Ctrl+R lists only recorded versions: text that was autosaved but has no version yet is in the
+file and in the editor, and is not listed until one of the above happens.
+
+The last two are the document's **rules**. Each document keeps three in its file, on the
+`POLICY` line (see [File versions](#file-versions)), and each is a number or `auto`:
+
+| Rule         | A number means                                       | `auto` means                                         |
+|--------------|------------------------------------------------------|------------------------------------------------------|
+| characters   | this many characters differ from the newest version  | not set                                              |
+| percent      | this percent (0 to 100) of the text differs, at least one character | not set                       |
+| seconds      | this many seconds since the first change             | worked out from the size of the text, below          |
+
+- **Characters and percent** can both be set, and a version is recorded when either is reached:
+  `POLICY 200 10 auto` means 200 characters or a tenth of the text, whichever comes first.
+  When **neither** is set, bnote uses a tenth of the text, and never fewer than 20 characters,
+  so a short note versions after 20 characters and a long one after a tenth of its length.
+  Setting either one replaces that automatic rule. The size is that of the larger of the newest
+  version and the text now, in characters. Changes are counted from the first one to the last,
+  so two edits far apart count everything between them.
+- **Seconds** set to `auto` is one second for every 5 characters of the text, but never less
+  than 60 seconds or more than 3600 (an hour): each version holds the whole text, so the bigger
+  the text the less often it is worth recording one.
+- **0** switches a rule off. A character count or percent of 0 means that rule is off, and,
+  unlike `auto`, the automatic characters rule does not take its place; `POLICY 0 0 0` never
+  records a version on its own.
+
+A new document, and a document with no `POLICY` line as in an earlier bnote, has every rule on
+`auto`. There is no setting for these yet; they can be changed by editing that line in the file
+while bnote is not running.
 
 Closing the console window saves a named document's unsaved changes. Text in a
 document that has no name yet is written to

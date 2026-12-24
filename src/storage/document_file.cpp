@@ -1,10 +1,13 @@
 #include "bnote/storage/document_file.h"
 
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string_view>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 #include "bnote/editor/highlight_color.h"
 
@@ -134,25 +137,93 @@ bool parseHeader(Reader& r, int& format) {
     return true;
 }
 
-}  // namespace
-
-std::string serializeDocument(const StoredDocument& doc) {
-    std::string out = "BNOTE " + std::to_string(kFormatVersion) + "\n";
-    out += "CURRENT " + std::to_string(doc.current.size()) + "\n";
-    out += doc.current;
-    out += "VERSIONS " + std::to_string(doc.versions.size()) + "\n";
-    for (std::size_t i = 0; i < doc.versions.size(); ++i) {
-        const StoredVersion& v = doc.versions[i];
-        out += "VERSION " + std::to_string(i) + " " + std::to_string(v.unixSeconds) + " " +
-               std::to_string(v.text.size()) + "\n";
-        out += v.text;
+// The reason after a version's length: "manual", "close", "characters", "time" or "revert".
+std::optional<VersionTrigger> triggerNamed(const std::string& name) {
+    for (VersionTrigger t : {VersionTrigger::Manual, VersionTrigger::Close, VersionTrigger::Characters,
+                             VersionTrigger::Time, VersionTrigger::Revert}) {
+        if (name == versionTriggerName(t)) return t;
     }
-    // Written only when there are highlights, so other documents are stored as they always were.
-    if (!doc.highlights.empty()) out += serializeHighlights(doc.highlights);
-    return out;
+    return std::nullopt;
 }
 
-std::optional<StoredDocument> parseDocument(const std::string& bytes) {
+// One field of the POLICY line: digits only, or the word "auto" (not set).
+bool parseRuleField(const std::string& token, std::optional<std::int64_t>& out) {
+    if (token == "auto") {
+        out = std::nullopt;
+        return true;
+    }
+    if (token.empty() || token.find_first_not_of("0123456789") != std::string::npos) return false;
+    std::int64_t value = 0;
+    const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
+    if (error != std::errc() || end != token.data() + token.size()) return false;
+    out = value;
+    return true;
+}
+
+// "POLICY <characters> <percent> <seconds>": each a number or "auto", the percent no more than 100.
+// A development build of format 2 wrote only "POLICY <characters or auto> <seconds>", with the seconds
+// always a number; that is still read, with no percent.
+bool parsePolicy(Reader& r, VersionRules& out) {
+    std::string line;
+    if (!r.literal("POLICY ") || !r.line(line)) return false;
+    std::vector<std::string> fields(1);
+    for (char c : line) {
+        if (c == ' ') {
+            fields.emplace_back();
+        } else {
+            fields.back() += c;
+        }
+    }
+    VersionRules rules;
+    if (fields.size() == 3) {
+        if (!parseRuleField(fields[0], rules.changedCharacters) || !parseRuleField(fields[1], rules.changedPercent) ||
+            !parseRuleField(fields[2], rules.seconds)) {
+            return false;
+        }
+        if (rules.changedPercent && *rules.changedPercent > 100) return false;
+    } else if (fields.size() == 2) {
+        if (!parseRuleField(fields[0], rules.changedCharacters) || fields[1] == "auto" ||
+            !parseRuleField(fields[1], rules.seconds)) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    out = rules;
+    return true;
+}
+
+// A field of the POLICY line as it is written.
+std::string ruleField(const std::optional<std::int64_t>& value) {
+    return value ? std::to_string(*value) : std::string("auto");
+}
+
+// "VERSION <index> <seconds> <length>", then " <reason>" in format 2 and later, then a line end and
+// <length> bytes of text.
+bool parseVersion(Reader& r, std::int64_t position, int format, StoredVersion& out) {
+    std::int64_t index = 0, seconds = 0, length = 0;
+    char after = 0;
+    if (!r.literal("VERSION ") || !r.integer(' ', index) || index != position || !r.integer(' ', seconds) ||
+        !r.integer(" \n", length, after)) {
+        return false;
+    }
+    StoredVersion v;
+    if (after == ' ') {
+        std::string name;
+        if (format < 2 || !r.line(name)) return false;
+        const std::optional<VersionTrigger> trigger = triggerNamed(name);
+        if (!trigger) return false;
+        v.trigger = *trigger;
+    }
+    if (!r.block(length, v.text)) return false;
+    v.unixSeconds = seconds;
+    out = std::move(v);
+    return true;
+}
+
+// Reads a document. With `salvage`, damage after the text ends the reading instead of failing it: what
+// was read up to there is returned, marked damaged.
+std::optional<StoredDocument> readDocument(const std::string& bytes, bool salvage) {
     Reader r(bytes);
     StoredDocument doc;
     std::int64_t n = 0;
@@ -161,23 +232,68 @@ std::optional<StoredDocument> parseDocument(const std::string& bytes) {
     if (!r.literal("CURRENT ") || !r.integer('\n', n) || !r.block(n, doc.current)) {
         return std::nullopt;
     }
-    std::int64_t count = 0;
-    if (!r.literal("VERSIONS ") || !r.integer('\n', count) || count < 0) return std::nullopt;
+    const auto damagedAfterText = [&]() -> std::optional<StoredDocument> {
+        if (!salvage) return std::nullopt;
+        doc.damaged = true;
+        return std::move(doc);
+    };
 
+    // Formats before 2 had no policy, and neither did development builds of 2.
+    if (doc.format >= 2 && r.startsWith("POLICY ") && !parsePolicy(r, doc.rules)) return damagedAfterText();
+
+    std::int64_t count = 0;
+    if (!r.literal("VERSIONS ") || !r.integer('\n', count) || count < 0) return damagedAfterText();
     for (std::int64_t i = 0; i < count; ++i) {
-        std::int64_t index = 0, seconds = 0, length = 0;
         StoredVersion v;
-        if (!r.literal("VERSION ") || !r.integer(' ', index) || index != i ||
-            !r.integer(' ', seconds) || !r.integer('\n', length) || !r.block(length, v.text)) {
-            return std::nullopt;
-        }
-        v.unixSeconds = seconds;
+        if (!parseVersion(r, i, doc.format, v)) return damagedAfterText();
         doc.versions.push_back(std::move(v));
     }
-    if (!r.atEnd() && !parseHighlights(r, doc.highlights)) return std::nullopt;
-    if (!r.atEnd()) return std::nullopt;
+    if (!r.atEnd() && !parseHighlights(r, doc.highlights)) {
+        doc.highlights.clear();
+        return damagedAfterText();
+    }
+    if (!r.atEnd()) return damagedAfterText();
     return doc;
 }
+
+}  // namespace
+
+const char* versionTriggerName(VersionTrigger trigger) {
+    switch (trigger) {
+    case VersionTrigger::Manual:     return "manual";
+    case VersionTrigger::Close:      return "close";
+    case VersionTrigger::Characters: return "characters";
+    case VersionTrigger::Time:       return "time";
+    case VersionTrigger::Revert:     return "revert";
+    case VersionTrigger::Unknown:    break;
+    }
+    return "";
+}
+
+std::string serializeDocument(const StoredDocument& doc) {
+    std::string out = "BNOTE " + std::to_string(kFormatVersion) + "\n";
+    out += "CURRENT " + std::to_string(doc.current.size()) + "\n";
+    out += doc.current;
+    out += "POLICY " + ruleField(doc.rules.changedCharacters) + " " + ruleField(doc.rules.changedPercent) + " " +
+           ruleField(doc.rules.seconds) + "\n";
+    out += "VERSIONS " + std::to_string(doc.versions.size()) + "\n";
+    for (std::size_t i = 0; i < doc.versions.size(); ++i) {
+        const StoredVersion& v = doc.versions[i];
+        out += "VERSION " + std::to_string(i) + " " + std::to_string(v.unixSeconds) + " " +
+               std::to_string(v.text.size());
+        // A version whose reason is not known is written as it always was.
+        if (v.trigger != VersionTrigger::Unknown) out += std::string(" ") + versionTriggerName(v.trigger);
+        out += "\n";
+        out += v.text;
+    }
+    // Written only when there are highlights, so other documents are stored as they always were.
+    if (!doc.highlights.empty()) out += serializeHighlights(doc.highlights);
+    return out;
+}
+
+std::optional<StoredDocument> parseDocument(const std::string& bytes) { return readDocument(bytes, false); }
+
+std::optional<StoredDocument> salvageDocument(const std::string& bytes) { return readDocument(bytes, true); }
 
 std::optional<int> newerFormatOf(const std::string& bytes) {
     Reader r(bytes);
